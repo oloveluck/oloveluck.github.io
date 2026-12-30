@@ -80,7 +80,7 @@ function connect(blood, text) {
       slot.pictures[key] ??= Object.assign(document.createElement('canvas'), { width, height })
       slot.pictures[key].getContext('2d').putImageData(picture, 0, 0)
     }
-    slot.ctx.imageSmoothingQuality = 'high'
+    slot.ctx.imageSmoothingQuality = 'medium'
     const list = new Float32Array(blood.memory.buffer, layers, 5 * count)
     for (let i = 0; i < count; i++) {
       const [key, scale, dx, dy, alpha] = list.subarray(5 * i, 5 * i + 5)
