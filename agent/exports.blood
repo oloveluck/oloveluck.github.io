@@ -1,0 +1,45 @@
+/// The module's C ABI, called by `web/worker.js`. State lives behind an opaque handle.
+namespace agent
+
+struct State { library: Library, body: str }
+
+@export("agent_open")
+pub fn agent_open(profile: [u8]) -> u64 {
+    std.hot.box_new<State>(State { library: Library.read(std.text.from_utf8_lossy(profile)), body: "" })
+}
+
+@export("agent_close")
+pub fn agent_close(handle: u64) -> bool { std.hot.try_box_drop<State>(handle) }
+
+@export("agent_add")
+pub fn agent_add(handle: u64, uri: [u8], text: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.library.add(std.text.from_utf8_lossy(uri), std.text.from_utf8_lossy(text))
+    1u32
+}
+
+/// Answers one message. Returns `status << 32 | length`; `agent_read` copies the body out.
+@export("agent_answer")
+pub fn agent_answer(handle: u64, message: [u8], version: [u8]) -> u64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u64 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let a = s.library.answer(std.text.from_utf8_lossy(message), std.text.from_utf8_lossy(version))
+    s.body = a.body.clone()
+    (a.status.to_u64() << 32) | s.body.len()
+}
+
+@export("agent_read")
+pub fn agent_read(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let n = s.body.len()
+    if n > out.len() { return 0u32 }
+    let bytes: [u8] = s.body
+    let _ = std.slice.copy_bytes(mut out[0u64..n], bytes)
+    n.to_u32()
+}
+
+/// The build's entry point.
+@export("agent_root")
+pub fn root(flag: u32) -> u32 { flag }

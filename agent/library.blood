@@ -1,0 +1,73 @@
+/// What the server knows: `llms.txt` split into sections, and the opinions it links to.
+namespace agent
+
+pub struct Section { pub name: str, pub text: str }
+
+pub struct Essay { pub slug: str, pub title: str, pub uri: str, pub text: str }
+
+pub struct Library { pub profile: str, pub intro: str, pub sections: Vec<Section>, pub essays: Vec<Essay> }
+
+/// The section that speaks to readers of the file rather than about Owen.
+priv const ASIDE: str = "instructions"
+
+pub fn Library.read(profile: str) -> Library {
+    let sections: Vec<Section> = []
+    let intro = ""
+    let first = true
+    for part in "\n$profile".split("\n## ") {
+        if first {
+            intro = part.trim()
+            first = false
+            continue
+        }
+        let name = ""
+        let named = false
+        for line in part.split("\n") { if !named { name = line.trim().to_lower(); named = true } }
+        if name != ASIDE { sections.push(Section { name, text: "## ${part.trim()}" }) }
+    }
+    Library { profile: profile.clone(), intro, sections, essays: [] }
+}
+
+/// Adds an opinion published at `uri`. Its title is its first heading.
+pub fn Library.add(mut l: Library, uri: str, text: str) {
+    let slug = ""
+    for piece in uri.split("/") { slug = piece.replace(".md", "") }
+    let title = slug.clone()
+    let found = false
+    for line in text.split("\n") {
+        if !found && line.starts_with("# ") { title = line[2..].trim(); found = true }
+    }
+    l.essays.push(Essay { slug, title, uri: uri.clone(), text: text.clone() })
+}
+
+/// Everything about Owen, or one section of it.
+pub fn Library.about(l: Library, section: str) -> Option<str> {
+    let wanted = section.trim().to_lower()
+    if wanted.len() == 0 {
+        let all = l.intro.clone()
+        for s in l.sections { all.push("\n\n${s.text}") }
+        return .Some(all)
+    }
+    for s in l.sections { if s.name == wanted { return .Some(s.text.clone()) } }
+    .None
+}
+
+pub fn Library.section_names(l: Library) -> str {
+    let names = ""
+    for s in l.sections {
+        if names.len() > 0 { names.push(", ") }
+        names.push(s.name)
+    }
+    names
+}
+
+pub fn Library.essay_names(l: Library) -> str {
+    let names = ""
+    for e in l.essays { names.push("- ${e.slug}: ${e.title} (${e.uri})\n") }
+    names
+}
+
+pub fn Library.essay(l: Library, slug: str) -> Option<str> {
+    for e in l.essays { if e.slug == slug { return .Some(e.text.clone()) } }
+    .None
+}

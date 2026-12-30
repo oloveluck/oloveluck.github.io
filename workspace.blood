@@ -1,5 +1,6 @@
-/// `blood` is the maths, `app` is the site people see, and `site` writes the files it ships in.
+/// `blood` is the maths, `app` the site people see, `site` the program that writes its files, and
+/// `agent` the MCP server.
 Workspace {
-    members: ["blood", "app", "site"]
+    members: ["blood", "app", "site", "agent"]
     toolchain: "0.0.28"
 }

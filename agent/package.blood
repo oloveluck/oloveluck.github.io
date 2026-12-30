@@ -1,0 +1,11 @@
+/// The MCP server that tells agents about Owen, compiled to one WebAssembly module. It answers
+/// one message at a time and keeps nothing between them; `web/worker.js` gives it HTTP.
+Package {
+    name: "agent"
+    src: "."
+    entry: "agent.root"
+    caps: []
+    test_caps: []
+    deps: [Dep { name: "mcp", source: .Blood }]
+    ffi: Ffi { symbols: ["agent_*"] }
+}

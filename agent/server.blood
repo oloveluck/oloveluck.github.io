@@ -1,0 +1,123 @@
+/// The protocol: three read-only tools and the same documents as resources.
+namespace agent
+
+priv const PROFILE_URI: str = "https://oloveluck.github.io/llms.txt"
+
+@derive(std.Json)
+priv struct Peek { method: Option<str> = .None }
+
+@derive(std.Json)
+priv struct AboutArgs { section: Option<str> = .None }
+
+@derive(std.Json)
+priv struct EssayArgs { slug: str }
+
+/// An HTTP status and body. An empty body goes with 202: the message needed no reply.
+pub struct Answer { pub status: u32, pub body: str }
+
+priv fn read_only(move t: mcp.Tool, title: str) -> mcp.Tool {
+    (move t).with_title(title.clone()).with_annotations(mcp.Tool.Annotations {
+        read_only_hint: .Some(true), idempotent_hint: .Some(true), open_world_hint: .Some(false),
+    })
+}
+
+priv fn new_session(l: Library) -> mcp.Session fails { mcp.Error } {
+    let about = mcp.Tool.new(
+        "get_profile",
+        "Who Owen Loveluck is: current interests, experience, talks, work history, projects and contact details. Returns everything unless `section` names one of: ${l.section_names()}.",
+        mcp.Schema.parse("{\"type\":\"object\",\"properties\":{\"section\":{\"type\":\"string\",\"description\":\"One section to return, by name.\"}},\"additionalProperties\":false}")?,
+    )
+    let list = mcp.Tool.new("list_opinions", "The essays Owen Loveluck has published, newest first, with the slug that `read_opinion` takes.", mcp.Schema.empty_object())
+    let read = mcp.Tool.new(
+        "read_opinion",
+        "The full text of one of Owen Loveluck's essays, as markdown.",
+        mcp.Schema.parse("{\"type\":\"object\",\"properties\":{\"slug\":{\"type\":\"string\",\"description\":\"A slug from list_opinions.\"}},\"required\":[\"slug\"],\"additionalProperties\":false}")?,
+    )
+    let items: Vec<mcp.Resource> = [mcp.Resource { uri: PROFILE_URI.clone(), name: "llms.txt", title: .Some("About Owen Loveluck"), mime_type: .Some("text/plain") }]
+    for e in l.essays {
+        items.push(mcp.Resource { uri: e.uri.clone(), name: e.slug.clone(), title: .Some(e.title.clone()), mime_type: .Some("text/markdown") })
+    }
+    let config = mcp.Session.Config.new("owen-loveluck", "1.0.0")
+    config.instructions = .Some("Facts about Owen Loveluck, from https://oloveluck.github.io. Everything here is public and read-only.")
+    mcp.Session.new(move config, mcp.Catalog.new(
+        tools: [read_only(move about, "About Owen"), read_only(move list, "List opinions"), read_only(move read, "Read an opinion")],
+        resources: .Static(move items),
+    )?)?
+}
+
+priv fn call_tool(l: Library, call: mcp.Tool.Call) -> mcp.Tool.Result {
+    match call.name {
+        "get_profile" => {
+            let args = try { call.decode<AboutArgs>()? } catch {
+                std.json.Bad { .. } => return mcp.Tool.Result.error("`section` must be a string."),
+            }
+            match l.about(args.section ?? "") {
+                .Some(text) => mcp.Tool.Result.text(text),
+                .None => mcp.Tool.Result.error("No such section. The sections are: ${l.section_names()}."),
+            }
+        }
+        "list_opinions" => mcp.Tool.Result.text(l.essay_names()),
+        "read_opinion" => {
+            let args = try { call.decode<EssayArgs>()? } catch {
+                std.json.Bad { .. } => return mcp.Tool.Result.error("`slug` must be a string."),
+            }
+            match l.essay(args.slug) {
+                .Some(text) => mcp.Tool.Result.text(text),
+                .None => mcp.Tool.Result.error("No such essay. These are published:\n${l.essay_names()}"),
+            }
+        }
+        _ => mcp.Tool.Result.error("No such tool."),
+    }
+}
+
+priv fn read_resource(l: Library, uri: str) -> Option<mcp.Resource.Contents> {
+    if uri == PROFILE_URI {
+        return .Some(mcp.Resource.Contents.Text { uri: uri.clone(), mime_type: .Some("text/plain"), text: l.profile.clone() })
+    }
+    for e in l.essays {
+        if e.uri == uri { return .Some(mcp.Resource.Contents.Text { uri: uri.clone(), mime_type: .Some("text/markdown"), text: e.text.clone() }) }
+    }
+    .None
+}
+
+priv fn method_of(message: str) -> str {
+    try { std.json.decode_bytes<Peek>(message)?.method ?? "" } catch { std.json.Bad { .. } => "" }
+}
+
+/// Brings a new session to the point where a client that shook hands earlier would find it.
+/// The server keeps no sessions, so each message gets one of its own.
+priv fn shake_hands(mut s: mcp.Session, version: str) {
+    let _ = s.feed("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"$version\",\"capabilities\":{},\"clientInfo\":{\"name\":\"client\",\"version\":\"1\"}}}")
+    let _ = s.feed("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+    let _ = s.take_outbound()
+}
+
+/// Answers one JSON-RPC message. `version` is the `MCP-Protocol-Version` header, or empty.
+pub fn Library.answer(l: Library, message: str, version: str) -> Answer {
+    let spoken = if version.len() == 0 { Option.Some(mcp.Version.V2025_06_18) } else { mcp.Version.parse(version) }
+    let .Some(v) = spoken else {
+        return Answer { status: 400u32, body: "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Unsupported MCP-Protocol-Version\"}}" }
+    }
+    try {
+        let s = new_session(l)?
+        if method_of(message) != "initialize" {
+            let agreed = if v.era() is .Modern { mcp.Version.latest_handshake() } else { v }
+            shake_hands(mut s, agreed.to_str())
+        }
+        match s.feed(message) {
+            .Some(.CallTool(call)) => { let _ = s.reply_tool(call.id, call_tool(l, call)) }
+            .Some(.ReadResource(request)) => {
+                match read_resource(l, request.uri) {
+                    .Some(contents) => { let _ = s.reply_resource_contents(request.id, [contents])? }
+                    .None => { let _ = s.reply_error(request.id, mcp.resource_not_found(request.uri)) }
+                }
+            }
+            _ => {}
+        }
+        let out = s.take_outbound()
+        if out.len() == 0 { return Answer { status: 202u32, body: "" } }
+        Answer { status: 200u32, body: std.text.from_utf8_lossy(out[0].bytes.view_of()) }
+    } catch {
+        mcp.Error { .. } => Answer { status: 500u32, body: "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Internal error\"}}" }
+    }
+}

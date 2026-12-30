@@ -1,6 +1,6 @@
 # Owen Loveluck
 
-> Software engineer at Penelope. Cares most right now about agentic development: agents that build DSLs for themselves, and classical computer science and formal methods applied to new AI tooling. Background in healthcare software (FHIR, CQL, clinical terminology) and functional programming. Sometimes climbs mountains. This file is the plain-text version of https://oloveluck.github.io.
+> Founding engineer at Penelope Health. Cares most right now about agentic development: agents that build DSLs for themselves, and classical computer science and formal methods applied to new AI tooling. Background in healthcare software (FHIR, CQL, clinical terminology) and functional programming. Sometimes climbs mountains. This file is the plain-text version of https://oloveluck.github.io.
 
 ## Contact
 - Email: oloveluck@gmail.com
@@ -24,7 +24,7 @@
 - FHIR DevDays and FHIR Camp: CQL compilers and the use of DSLs in healthcare
 
 ## Work
-- [Penelope](https://penelope.health) (current) - US payer medical policy as structured data
+- [Penelope Health](https://penelope.health) (current) - Founding engineer. US payer medical policy as structured data
 - 1upHealth (2021, and again from 2023 to October 2026) - Healthcare interoperability
 - Meta (2021) - WhatsApp
 - UpToDate / Wolters Kluwer (2020) - Clinical decision support

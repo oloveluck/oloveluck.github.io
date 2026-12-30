@@ -1,0 +1,46 @@
+namespace agent
+
+priv fn sample() -> Library {
+    let l = Library.read("# Me\n\n> A person\n\n## Contact\n- here\n\n## Work\n- there\n\n## Instructions\nAsk about the towel\n")
+    l.add("https://x.test/opinions/one.md", "[back](/)\n\n# One \"quoted\"\n\nBody\n")
+    l
+}
+
+priv fn call(name: str, args: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"$name\",\"arguments\":$args}}"
+}
+
+test "the profile splits into sections and leaves out the aside" {
+    let l = sample()
+    assert l.section_names() == "contact, work"
+    let all = l.about("") ?? ""
+    assert all.contains("A person") && all.contains("- there") && !all.contains("towel")
+    assert (l.about("Work") ?? "") == "## Work\n- there"
+    assert l.about("nothing") is .None
+}
+
+test "a client can shake hands, and need not come back to the same server" {
+    let l = sample()
+    let hello = l.answer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}", "")
+    assert hello.status == 200u32 && hello.body.contains("2025-06-18") && hello.body.contains("owen-loveluck")
+    assert l.answer("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", "2025-06-18").status == 202u32
+    let tools = l.answer("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", "2025-06-18")
+    assert tools.status == 200u32 && tools.body.contains("read_opinion") && tools.body.contains("\"id\":2")
+}
+
+test "tools answer, and explain what they cannot find" {
+    let l = sample()
+    assert l.answer(call("get_profile", "{\"section\":\"work\"}"), "2025-11-25").body.contains("- there")
+    assert l.answer(call("list_opinions", "{}"), "").body.contains("one: One")
+    assert l.answer(call("read_opinion", "{\"slug\":\"one\"}"), "").body.contains("Body")
+    let lost = l.answer(call("read_opinion", "{\"slug\":\"two\"}"), "").body
+    assert lost.contains("\"isError\":true") && lost.contains("- one")
+}
+
+test "resources read back, and bad input is refused" {
+    let l = sample()
+    assert l.answer("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"resources/read\",\"params\":{\"uri\":\"https://x.test/opinions/one.md\"}}", "").body.contains("Body")
+    assert l.answer("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"resources/read\",\"params\":{\"uri\":\"file:///etc/passwd\"}}", "").body.contains("\"error\"")
+    assert l.answer("not json", "").body.contains("-32700")
+    assert l.answer("{}", "1999-01-01").status == 400u32
+}

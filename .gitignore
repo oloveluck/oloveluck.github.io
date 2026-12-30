@@ -1,5 +1,6 @@
 # build output
 dist/
+dist-mcp/
 build/
 target/
 .blood/

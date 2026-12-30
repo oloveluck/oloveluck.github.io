@@ -38,7 +38,7 @@ jobs:
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
 
       - name: Resolve packages
-        run: blood --version && blood pkg fetch
+        run: blood --version && (blood pkg fetch || (blood pkg lock; echo LOCK-BEGIN; cat package.lock; echo LOCK-END))
 
       - name: Check
         run: blood check --all-errors
@@ -82,7 +82,7 @@ jobs:
             pkg/ui/linux
 
       - name: Resolve packages
-        run: blood --version && blood pkg fetch
+        run: blood --version && (blood pkg fetch || (blood pkg lock; echo LOCK-BEGIN; cat package.lock; echo LOCK-END))
 
       - name: Install clang and wasm-ld
         run: |
@@ -90,9 +90,14 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends clang lld
 
       - name: Build
-        run: BLOOD_SOURCE="$PWD/.blood-source" ./build.sh && ls -lR dist
+        run: BLOOD_SOURCE="$PWD/.blood-source" ./build.sh && ls -lR dist dist-mcp
 
       - uses: actions/upload-artifact@v4
         with:
           name: site
           path: dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcp
+          path: dist-mcp
