@@ -1,0 +1,215 @@
+/// The Apollonian gasket: circles packed into the gaps between circles. Four mirrors generate
+/// it. Reflecting a point in them until it lies outside all four leaves it in one of the four
+/// circles everything started from, and how much the reflections stretched it says how far it
+/// is from the edge. The view travels through the disk as through a hyperbolic plane.
+namespace loveluck
+
+/// Radius of the three circles inside the unit circle, and the distance to their centers.
+priv const INNER: f64 = 0.464_101_615_137_754_6
+priv const REACH: f64 = 0.535_898_384_862_245_4
+/// Squared radii of the mirror at the center and of the three around the rim.
+priv const CORE: f64 = 0.071_796_769_724_490_8
+priv const RIM: f64 = 3.0
+priv const MOST_FOLDS: u64 = 24
+priv const DRIFT: f64 = 0.16
+priv const COAST: f64 = 1.4
+
+pub struct Gasket {
+    pub size: Size
+    /// The view as `(a z + b) / (conj(b) z + conj(a))`, after conjugating `z` if `flipped`.
+    priv a: Cx
+    priv b: Cx
+    priv flipped: bool
+    priv heading: f64
+    priv velocity: Cx
+}
+
+pub fn Gasket.new(width: f64, height: f64, density: f64) -> Gasket {
+    Gasket {
+        size: Size.fit(width, height, density, 760000.0).blocks(),
+        a: Cx { re: 1.0 }, b: Cx {}, flipped: false, heading: 0.9, velocity: Cx {},
+    }
+}
+
+priv fn Cx.conj(z: Cx) -> Cx { Cx { re: z.re, im: -z.im } }
+
+/// The center of the `i`th mirror around the rim, and of the `i`th circle inside.
+pub fn mirror_at(i: u64) -> Cx { Cx.unit(std.f64.TAU * (0.25 + 1.0 / 6.0 + i.to_f64() / 3.0)).scale(2.0) }
+pub fn circle_at(i: u64) -> Cx { Cx.unit(std.f64.TAU * (0.25 + i.to_f64() / 3.0)).scale(REACH) }
+
+/// Moves the view by `(ta, tb)`, applied before everything so far.
+priv fn Gasket.compose(mut g: Gasket, ta: Cx, tb: Cx) {
+    let (p, q) = if g.flipped { (ta.conj(), tb.conj()) } else { (ta, tb) }
+    let a = g.a.mul(p).add(g.b.mul(q.conj()))
+    let b = g.a.mul(q).add(g.b.mul(p.conj()))
+    g.a = a
+    g.b = b
+}
+
+/// Travels `v` across the disk, in units of its radius.
+pub fn Gasket.travel(mut g: Gasket, v: Cx) {
+    let m2 = std.f64.min(0.8, v.re * v.re + v.im * v.im)
+    let k = 1.0 / std.f64.sqrt(1.0 - m2)
+    g.compose(Cx { re: k }, v.scale(k))
+    // Reflecting the whole view changes nothing you can see, and keeps the numbers small.
+    for _ in 0..MOST_FOLDS {
+        let here = g.b.mul(g.a).scale(1.0 / (g.a.re * g.a.re + g.a.im * g.a.im))
+        let hit = false
+        for i in 0..3u64 {
+            let c = mirror_at(i)
+            let d = here.sub(c)
+            if !hit && d.re * d.re + d.im * d.im < RIM - 1e-9 {
+                let s = 1.0 / std.f64.sqrt(3.0)
+                let alpha = Cx { re: -c.im * s, im: c.re * s }
+                let beta = Cx { im: -s }
+                let (a, b) = (g.a.conj(), g.b.conj())
+                g.a = alpha.mul(a).add(beta.mul(b.conj()))
+                g.b = alpha.mul(b).add(beta.mul(a.conj()))
+                g.flipped = !g.flipped
+                hit = true
+            }
+        }
+        if !hit { break }
+    }
+    let norm = 1.0 / std.f64.sqrt(g.a.re * g.a.re + g.a.im * g.a.im - g.b.re * g.b.re - g.b.im * g.b.im)
+    g.a = g.a.scale(norm)
+    g.b = g.b.scale(norm)
+}
+
+/// One color for each family of circles. A reflection never moves a circle to another family,
+/// and circles that touch never share one.
+priv const FAMILY: [Rgb; 4] = [
+    Rgb { r: 84.0, g: 132.0, b: 160.0 }, Rgb { r: 222.0, g: 176.0, b: 114.0 },
+    Rgb { r: 104.0, g: 150.0, b: 116.0 }, Rgb { r: 150.0, g: 122.0, b: 150.0 },
+]
+
+pub fn Gasket.frame(mut g: Gasket, _t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
+    let n = g.size.count()
+    if out.len() < n * 4 { return 0 }
+    let short = std.num.min(g.size.w, g.size.h).to_f64()
+    let unit = 2.0 / (short * 0.94)
+    let half_w = 0.5 * g.size.w.to_f64()
+    let half_h = 0.5 * g.size.h.to_f64()
+    if input.held {
+        let by = Cx { re: -input.dx * half_w * unit, im: input.dy * half_h * unit }
+        if by.abs() > 0.0 || dt <= 1e-4 { g.travel(by) }
+        if dt > 1e-4 { g.velocity = g.velocity.add(by.scale(1.0 / dt).sub(g.velocity).scale(std.f64.min(1.0, 10.0 * dt))) }
+        let fast = g.velocity.abs()
+        if fast > 3.0 { g.velocity = g.velocity.scale(3.0 / fast) }
+    } else {
+        g.heading += 0.21 * dt
+        g.velocity = g.velocity.scale(std.f64.exp(-COAST * dt))
+        g.travel(g.velocity.add(Cx.unit(g.heading).scale(DRIFT)).scale(dt))
+    }
+    let one = std.simd.f32x4.splat(1.0)
+    let zero = std.simd.f32x4.splat(0.0)
+    let (ar, ai) = (std.simd.f32x4.splat(g.a.re.to_f32()), std.simd.f32x4.splat(g.a.im.to_f32()))
+    let (br, bi) = (std.simd.f32x4.splat(g.b.re.to_f32()), std.simd.f32x4.splat(g.b.im.to_f32()))
+    let up: f64 = if g.flipped { -1.0 } else { 1.0 }
+    let across = std.simd.f32x4.from_array([0.0, unit.to_f32(), (2.0 * unit).to_f32(), (3.0 * unit).to_f32()])
+    let glow = 1.0 / (short * 0.032)
+    let blank = DARK.pack()
+    for quad in 0..n / 4 {
+        let i = quad * 4
+        let left = ((i % g.size.w).to_f64() + 0.5 - half_w) * unit
+        let high = (half_h - 0.5 - (i / g.size.w).to_f64()) * unit
+        let nearest = std.f64.max(0.0, std.f64.max(left, -left - 3.0 * unit))
+        if nearest * nearest + high * high > (1.0 + 2.0 * unit) * (1.0 + 2.0 * unit) {
+            for k in 0..4u64 { put_pixel(mut out, i + k, blank) }
+            continue
+        }
+        let zr = std.simd.f32x4.splat(left.to_f32()) + across
+        let zi = std.simd.f32x4.splat((high * up).to_f32())
+        // Through the view. The bottom of the fraction is conj(b) z + conj(a).
+        let tr = ar * zr - ai * zi + br
+        let ti = ar * zi + ai * zr + bi
+        let ur = br * zr + bi * zi + ar
+        let ui = br * zi - bi * zr - ai
+        let stretch = one / (ur * ur + ui * ui)
+        let x = (tr * ur + ti * ui) * stretch
+        let y = (ti * ur - tr * ui) * stretch
+        let (fx, fy, grown) = fold(x, y, stretch)
+        let xs = fx.to_array()
+        let ys = fy.to_array()
+        let scales = grown.to_array()
+        for k in 0..4u64 {
+            let px = left + k.to_f64() * unit
+            let rim = (1.0 - std.f64.sqrt(px * px + high * high)) / unit
+            let color = if rim > 0.0 { inside(xs[k].to_f64(), ys[k].to_f64(), scales[k].to_f64() * unit, glow) } else { DARK }
+            // The unit circle itself.
+            let line = std.f64.clamp(1.5 - std.f64.abs(rim), 0.0, 1.0) * 0.6
+            put_pixel(mut out, i + k, color.mix(Rgb { r: 150.0, g: 178.0, b: 190.0 }, line).pack())
+        }
+    }
+    n * 4
+}
+
+/// Reflects four points until none lies in a mirror, with how much each was stretched.
+priv fn fold(x0: simd<f32, 4>, y0: simd<f32, 4>, s0: simd<f32, 4>) -> (simd<f32, 4>, simd<f32, 4>, simd<f32, 4>) {
+    let x = x0
+    let y = y0
+    let s = s0
+    let one = std.simd.f32x4.splat(1.0)
+    let least = std.simd.f32x4.splat(1e-12)
+    for _ in 0..MOST_FOLDS {
+        let moved = 0u32
+        for i in 0..4u64 {
+            let c = if i == 0 { Cx {} } else { mirror_center(i - 1) }
+            let r2 = std.simd.f32x4.splat((if i == 0 { CORE } else { RIM }).to_f32())
+            let cx = std.simd.f32x4.splat(c.re.to_f32())
+            let cy = std.simd.f32x4.splat(c.im.to_f32())
+            let dx = x - cx
+            let dy = y - cy
+            let m = std.simd.f32x4.max(dx * dx + dy * dy, least)
+            let hit = m < r2 * std.simd.f32x4.splat(0.99999)
+            if hit.bitmask() == 0u32 { continue }
+            moved = 1u32
+            let k = std.simd.f32x4.select(hit, r2 / m, one)
+            x = cx + dx * k
+            y = cy + dy * k
+            s = s * k
+        }
+        if moved == 0u32 { break }
+    }
+    (x, y, s)
+}
+
+/// `mirror_at`, worked out ahead of time.
+@inline
+priv fn mirror_center(i: u64) -> Cx {
+    match i {
+        0 => Cx { re: -1.732_050_807_568_877_2, im: 1.0 },
+        1 => Cx { re: 0.0, im: -2.0 },
+        _ => Cx { re: 1.732_050_807_568_877_2, im: 1.0 },
+    }
+}
+
+/// The color of a folded point. `step` is how far it moves for each pixel on the canvas.
+@inline
+priv fn inside(x: f64, y: f64, step: f64, glow: f64) -> Rgb {
+    let family: u64 = 3
+    // Positive inside a circle, growing one per unit of distance at its edge.
+    let depth = 0.5 * (x * x + y * y - 1.0)
+    let radius: f64 = 1.0
+    for i in 0..3u64 {
+        let c = match i {
+            0 => Cx { re: 0.0, im: REACH },
+            1 => Cx { re: -0.464_101_615_137_754_6, im: -0.267_949_192_431_122_7 },
+            _ => Cx { re: 0.464_101_615_137_754_6, im: -0.267_949_192_431_122_7 },
+        }
+        let (dx, dy) = (x - c.re, y - c.im)
+        let d = (INNER * INNER - dx * dx - dy * dy) * (0.5 / INNER)
+        if d > depth {
+            depth = d
+            family = i
+            radius = INNER
+        }
+    }
+    let away = std.f64.max(0.0, depth) / step
+    let line = std.f64.clamp(1.6 - away, 0.0, 1.0) * std.f64.clamp(radius / step * 0.4, 0.35, 1.0)
+    // A cheap stand-in for exp(-x) that needs no table.
+    let near = 1.0 / (1.0 + away * glow * (1.0 + 0.5 * away * glow))
+    let ink = FAMILY[family]
+    let light = std.f64.min(1.0, 0.13 + 0.34 * near + 0.6 * line)
+    DARK.mix(Rgb { r: ink.r * 1.1, g: ink.g * 1.1, b: ink.b * 1.1 }, light)
+}

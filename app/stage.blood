@@ -82,6 +82,12 @@ pub fn Stage.step(mut s: Stage, dt: f64, input: loveluck.Input) {
     if s.grid is .Some(_) { s.fresh = n } else { s.read_strokes(n) }
 }
 
+/// How the browser should lay out the pictures it was given; empty when the newest is all of it.
+pub fn Stage.layers(s: Stage) -> Vec<loveluck.Layer> { s.piece.layers() }
+
+/// Which picture `bytes` holds.
+pub fn Stage.picture(s: Stage) -> u32 { s.piece.picture() }
+
 /// Runs part of the way to a picture worth stopping on.
 pub fn Stage.settle(mut s: Stage) {
     let batch = if s.grid is .Some(_) { PIXELS_PER_TICK } else { LINES_PER_TICK }

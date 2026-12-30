@@ -6,6 +6,7 @@
 const old = location.hash.match(/^#\/(opinions|lab)(?:\/([\w-]+))?/) // the first site's addresses
 if (old) location.replace(`/${old[1]}/${old[2] ? `${old[2]}/` : ''}`)
 
+const MOST_LAYERS = 8
 const PORTAL_BYTES = 64
 const PATH_BYTES = 2048
 const surface = document.getElementById('surface')
@@ -32,6 +33,7 @@ function connect(blood, text) {
   const slots = new Map()
   let path = 0
   let portals = 0
+  let layers = 0
 
   const give = (string) => {
     const bytes = utf8.encode(string)
@@ -53,7 +55,7 @@ function connect(blood, text) {
       }
       const canvas = Object.assign(document.createElement('canvas'), { width, height })
       const bytes = width * height * 4
-      slot = { canvas, bytes, at: blood.blood_alloc(bytes, 16) >>> 0, ctx: canvas.getContext('2d') }
+      slot = { canvas, bytes, at: blood.blood_alloc(bytes, 16) >>> 0, ctx: canvas.getContext('2d'), pictures: [] }
       slots.set(id, slot)
       surface.prepend(canvas)
     }
@@ -61,7 +63,27 @@ function connect(blood, text) {
     const inset = [cy - y, x + w - cx - cw, y + h - cy - ch, cx - x].map((v) => `${Math.max(0, v)}px`)
     slot.canvas.style.cssText = `width:${w}px;height:${h}px;transform:translate(${x}px,${y}px);clip-path:inset(${inset.join(' ')})`
     const n = blood.site_pixels(handle, id, slot.at, slot.bytes) >>> 0
-    if (n) slot.ctx.putImageData(new ImageData(new Uint8ClampedArray(blood.memory.buffer, slot.at, n), width, height), 0, 0)
+    const picture = n && new ImageData(new Uint8ClampedArray(blood.memory.buffer, slot.at, n), width, height)
+    const count = blood.site_layers(handle, id, layers, 5 * MOST_LAYERS) >>> 0
+    if (!count) {
+      if (n) slot.ctx.putImageData(picture, 0, 0)
+      return
+    }
+    // A piece that makes several pictures keeps each on a canvas of its own and lays them out.
+    if (n) {
+      const key = blood.site_picture(handle, id)
+      slot.pictures[key] ??= Object.assign(document.createElement('canvas'), { width, height })
+      slot.pictures[key].getContext('2d').putImageData(picture, 0, 0)
+    }
+    slot.ctx.imageSmoothingQuality = 'high'
+    const list = new Float32Array(blood.memory.buffer, layers, 5 * count)
+    for (let i = 0; i < count; i++) {
+      const [key, scale, dx, dy, alpha] = list.subarray(5 * i, 5 * i + 5)
+      if (!slot.pictures[key]) continue
+      slot.ctx.globalAlpha = alpha
+      slot.ctx.drawImage(slot.pictures[key], width / 2 + dx - (width * scale) / 2, height / 2 + dy - (height * scale) / 2, width * scale, height * scale)
+    }
+    slot.ctx.globalAlpha = 1
   }
 
   exports.open_surface = (...args) => {
@@ -70,6 +92,7 @@ function connect(blood, text) {
     const body = give(text)
     path = blood.blood_alloc(PATH_BYTES, 16) >>> 0
     portals = blood.blood_alloc(PORTAL_BYTES * 16, 16) >>> 0
+    layers = blood.blood_alloc(20 * MOST_LAYERS, 16) >>> 0
     blood.site_show(handle, ...name, ...body, devicePixelRatio, characterWidth())
     return handle
   }

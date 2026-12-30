@@ -70,6 +70,36 @@ pub fn site_pixels(handle: u64, slot: u32, mut out: [u8]) -> u32 {
     n.to_u32()
 }
 
+/// The picture that `site_pixels` last filled for slot `slot`.
+@export("site_picture")
+pub fn site_picture(handle: u64, slot: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let i = slot.to_u64()
+    if i < s.model.stages.len() { s.model.stages[i].picture() } else { 0u32 }
+}
+
+/// How to lay out slot `slot`'s pictures, as five numbers each: which picture, its scale, its
+/// center's offset across and down in pixels, and its opacity. Returns how many there are.
+@export("site_layers")
+pub fn site_layers(handle: u64, slot: u32, mut out: [f32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let i = slot.to_u64()
+    if i >= s.model.stages.len() { return 0u32 }
+    let layers = s.model.stages[i].layers()
+    if layers.len() * 5 > out.len() { return 0u32 }
+    for k in 0..layers.len() {
+        let l = layers[k]
+        out[k * 5] = l.picture.to_f32()
+        out[k * 5 + 1] = l.scale.to_f32()
+        out[k * 5 + 2] = l.x.to_f32()
+        out[k * 5 + 3] = l.y.to_f32()
+        out[k * 5 + 4] = l.alpha.to_f32()
+    }
+    layers.len().to_u32()
+}
+
 /// Whether the pointer is over something that can be pressed.
 @export("site_pointing")
 pub fn site_pointing(handle: u64) -> u32 {

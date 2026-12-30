@@ -153,12 +153,9 @@ pub fn Model.tick(mut m: Model, now: f64) {
     if std.f64.abs(m.fling) < FLING_STOP { m.fling = 0.0 }
     if m.page == Page.Lab {
         for i in 0..m.stages.len() {
-            if m.stages[i].left > 0 {
-                m.stages[i].settle()
-                return
-            }
+            if m.stages[i].left > 0 { m.stages[i].settle() }
         }
-        if m.hovered is .Some(i) && !m.still && i < m.stages.len() { m.stages[i].step(dt, loveluck.Input {}) }
+        if m.hovered is .Some(i) && !m.still && i < m.stages.len() && m.stages[i].left == 0 { m.stages[i].step(dt, loveluck.Input {}) }
         return
     }
     if m.stages.len() == 0 { return }

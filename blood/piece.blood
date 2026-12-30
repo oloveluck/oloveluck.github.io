@@ -3,8 +3,11 @@ namespace loveluck
 
 pub enum Piece {
     Clover(Clover)
+    Dragon(Dragon)
     Epicycles(Epicycles)
     Fern(Fern)
+    Flame(Flame)
+    Gasket(Gasket)
     Hopf(Hopf)
     Julia(Julia)
     Knot(Knot)
@@ -20,8 +23,11 @@ pub fn Piece.open(name: str, width: f64, height: f64, density: f64) -> Option<Pi
     let h = std.f64.max(16.0, height)
     match name {
         "clover" => .Some(Piece.Clover(Clover.new(w, h))),
+        "dragon" => .Some(Piece.Dragon(Dragon.new(w, h))),
         "epicycles" => .Some(Piece.Epicycles(Epicycles.new(w, h))),
         "fern" => .Some(Piece.Fern(Fern.new(w, h, density))),
+        "flame" => .Some(Piece.Flame(Flame.new(w, h, density))),
+        "gasket" => .Some(Piece.Gasket(Gasket.new(w, h, density))),
         "hopf" => .Some(Piece.Hopf(Hopf.new(w, h))),
         "julia" => .Some(Piece.Julia(Julia.new(w, h, density))),
         "knot" => .Some(Piece.Knot(Knot.new(w, h))),
@@ -37,11 +43,13 @@ pub fn Piece.open(name: str, width: f64, height: f64, density: f64) -> Option<Pi
 pub fn Piece.raster(p: Piece) -> Option<Size> {
     match p {
         .Fern(x) => .Some(x.size),
+        .Flame(x) => .Some(x.size),
+        .Gasket(x) => .Some(x.size),
         .Julia(x) => .Some(x.size),
         .Mandelbrot(x) => .Some(x.size),
         .Mobius(x) => .Some(x.size),
         .Newton(x) => .Some(x.size),
-        .Clover(_) | .Epicycles(_) | .Hopf(_) | .Knot(_) | .Lorenz(_) => .None,
+        .Clover(_) | .Dragon(_) | .Epicycles(_) | .Hopf(_) | .Knot(_) | .Lorenz(_) => .None,
     }
 }
 
@@ -49,8 +57,11 @@ pub fn Piece.raster(p: Piece) -> Option<Size> {
 pub fn Piece.frame(move p: Piece, t: f64, dt: f64, input: Input, mut out: [u8]) -> (Piece, u64) {
     match move p {
         .Clover(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Clover(move x), n) }
+        .Dragon(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Dragon(move x), n) }
         .Epicycles(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Epicycles(move x), n) }
         .Fern(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Fern(move x), n) }
+        .Flame(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Flame(move x), n) }
+        .Gasket(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Gasket(move x), n) }
         .Hopf(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Hopf(move x), n) }
         .Julia(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Julia(move x), n) }
         .Knot(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Knot(move x), n) }
@@ -59,4 +70,15 @@ pub fn Piece.frame(move p: Piece, t: f64, dt: f64, input: Input, mut out: [u8]) 
         .Mobius(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Mobius(move x), n) }
         .Newton(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Newton(move x), n) }
     }
+}
+
+/// How to lay out the pictures of a piece that makes several; empty for one whose newest picture
+/// is all there is to see.
+pub fn Piece.layers(p: Piece) -> Vec<Layer> {
+    match p { .Mandelbrot(x) => x.layers(), _ => [] }
+}
+
+/// The picture that the last frame's pixels belong to.
+pub fn Piece.picture(p: Piece) -> u32 {
+    match p { .Mandelbrot(x) => x.picture, _ => 0u32 }
 }

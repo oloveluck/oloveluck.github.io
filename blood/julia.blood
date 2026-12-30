@@ -1,26 +1,41 @@
 /// The Julia set of `z^2 + c`. Left alone, `c` circles through connected and dusty sets; the
-/// pointer takes it anywhere.
+/// pointer takes it anywhere, and the picture sharpens whenever `c` rests.
 namespace loveluck
 
-priv const JULIA_LIMIT: u64 = 160
+priv const JULIA_LIMIT: u64 = 150
 priv const ORBIT: f64 = 0.7885
+priv const JULIA_BAIL: f64 = 1000.0
+/// Nothing that grows this fast is a pixel away from the set.
+priv const STEEP: f64 = 1e16
+priv const MOST_SAMPLES: u64 = 8
 
-pub struct Julia { pub size: Size, priv c: Cx, priv angle: f64, priv palette: Palette }
+pub struct Julia {
+    pub size: Size
+    priv c: Cx
+    priv angle: f64
+    priv palette: Palette
+    priv pixels: Vec<u32>
+    /// Samples taken of each pixel since `c` last moved.
+    priv taken: u64
+}
 
 pub fn Julia.new(width: f64, height: f64, density: f64) -> Julia {
+    let size = Size.fit(width, height, density, 620000.0).blocks()
     Julia {
-        size: Size.fit(width, height, density, 230000.0),
+        size,
         // Starts among the connected sets, just before the dust.
         c: Cx.unit(2.1).scale(ORBIT),
         angle: 2.1,
         palette: Palette.new([
             (0.0, DARK),
-            (0.16, Rgb { r: 14.0, g: 18.0, b: 22.0 }),
-            (0.38, Rgb { r: 44.0, g: 66.0, b: 80.0 }),
-            (0.6, Rgb { r: 112.0, g: 148.0, b: 164.0 }),
+            (0.16, Rgb { r: 18.0, g: 26.0, b: 33.0 }),
+            (0.38, Rgb { r: 48.0, g: 74.0, b: 90.0 }),
+            (0.6, Rgb { r: 116.0, g: 152.0, b: 168.0 }),
             (0.8, Rgb { r: 214.0, g: 186.0, b: 140.0 }),
             (1.0, Rgb { r: 246.0, g: 232.0, b: 206.0 }),
         ]),
+        pixels: Vec.filled(size.count(), DARK.pack()),
+        taken: 0,
     }
 }
 
@@ -34,33 +49,95 @@ pub fn Julia.frame(mut j: Julia, _t: f64, dt: f64, input: Input, mut out: [u8]) 
         j.angle += 0.16 * dt
         Cx.unit(j.angle).scale(ORBIT)
     }
-    j.c = j.c.add(goal.sub(j.c).scale(chase(3.0, dt)))
-    let unit = 2.5 / std.num.min(j.size.w, j.size.h).to_f64()
-    let left = -0.5 * (j.size.w - 1).to_f64()
-    let top = 0.5 * (j.size.h - 1).to_f64()
-    // z and -z share an orbit, so the second half of the picture is the first, turned around.
-    for i in 0..(n + 1) / 2 {
-        let zr = (left + (i % j.size.w).to_f64()) * unit
-        let zi = (top - (i / j.size.w).to_f64()) * unit
-        let color = j.palette.at(shade(zr, zi, j.c))
-        put_pixel(mut out, i, color)
-        put_pixel(mut out, n - 1 - i, color)
+    let move_by = goal.sub(j.c)
+    if move_by.abs() > 1e-4 {
+        j.c = j.c.add(move_by.scale(chase(3.0, dt)))
+        j.taken = 0
+    } else if j.taken >= MOST_SAMPLES {
+        return 0
     }
+    let unit = 2.5 / std.num.min(j.size.w, j.size.h).to_f64()
+    let off = jitter(j.taken)
+    let left = -0.5 * j.size.w.to_f64() + 0.5 + off.re
+    let top = 0.5 * j.size.h.to_f64() - 0.5 - off.im
+    let across = std.simd.f32x4.from_array([0.0, unit.to_f32(), (2.0 * unit).to_f32(), (3.0 * unit).to_f32()])
+    // z and -z share an orbit, so the second half of the picture is the first, turned around.
+    for quad in 0..n / 8 {
+        let i = quad * 4
+        let zr = std.simd.f32x4.splat(((left + (i % j.size.w).to_f64()) * unit).to_f32()) + across
+        let zi = std.simd.f32x4.splat(((top - (i / j.size.w).to_f64()) * unit).to_f32())
+        let colors = j.shade(zr, zi, unit)
+        for k in 0..4u64 {
+            let near = i + k
+            j.settle(near, colors[k].0, mut out)
+            j.settle(n - 1 - near, colors[k].1, mut out)
+        }
+    }
+    j.taken += 1
     n * 4
 }
 
-priv fn shade(zr: f64, zi: f64, c: Cx) -> f64 {
+/// Adds one more sample to pixel `i`.
+@inline
+priv fn Julia.settle(mut j: Julia, i: u64, color: u32, mut out: [u8]) {
+    j.pixels[i] = if j.taken == 0 { color } else { average(j.pixels[i], color, j.taken.to_u32()) }
+    put_pixel(mut out, i, j.pixels[i])
+}
+
+/// The colors of four points, each with that of the point opposite it, whose slope faces the
+/// other way.
+priv fn Julia.shade(j: Julia, zr: simd<f32, 4>, zi: simd<f32, 4>, unit: f64) -> [(u32, u32); 4] {
+    let c_re = std.simd.f32x4.splat(j.c.re.to_f32())
+    let c_im = std.simd.f32x4.splat(j.c.im.to_f32())
+    let zero = std.simd.f32x4.splat(0.0)
+    let one = std.simd.f32x4.splat(1.0)
+    let two = std.simd.f32x4.splat(2.0)
+    let bail = std.simd.f32x4.splat(JULIA_BAIL.to_f32())
+    let steep = std.simd.f32x4.splat(STEEP.to_f32())
     let x = zr
     let y = zi
-    let m2 = x * x + y * y
-    let n: u64 = 0
-    while m2 <= 16.0 {
-        if n == JULIA_LIMIT { return 0.0 }
-        let next = x * x - y * y + c.re
-        y = 2.0 * x * y + c.im
-        x = next
-        m2 = x * x + y * y
-        n += 1
+    let dx = one
+    let dy = zero
+    let n = zero
+    for _ in 0..JULIA_LIMIT {
+        let xx = x * x
+        let yy = y * y
+        let size = std.simd.f32x4.select(dx * dx + dy * dy < steep, xx + yy, bail)
+        let live = size < bail
+        if live.bitmask() == 0u32 { break }
+        let next_dx = two * (x * dx - y * dy)
+        let next_dy = two * (x * dy + y * dx)
+        let next_y = two * x * y + c_im
+        x = std.simd.f32x4.select(live, xx - yy + c_re, x)
+        y = std.simd.f32x4.select(live, next_y, y)
+        dx = std.simd.f32x4.select(live, next_dx, dx)
+        dy = std.simd.f32x4.select(live, next_dy, dy)
+        n = n + std.simd.f32x4.select(live, one, zero)
     }
-    std.f64.sqrt(std.f64.max(0.0, smooth_count(n.to_f64(), m2)) / JULIA_LIMIT.to_f64()) * 1.6
+    let m2 = x * x + y * y
+    let grown2 = dx * dx + dy * dy
+    let grown = grown2.sqrt()
+    let r = m2.sqrt()
+    let span = r * grown + std.simd.f32x4.splat(1e-12)
+    let nx = ((x * dx + y * dy) / span).to_array()
+    let ny = ((y * dx - x * dy) / span).to_array()
+    let reach = (r / (grown + std.simd.f32x4.splat(1e-12))).to_array()
+    let (sizes, steeps, counts) = (m2.to_array(), grown2.to_array(), n.to_array())
+    let dark = DARK.pack()
+    let colors: [(u32, u32); 4] = [(dark, dark), (dark, dark), (dark, dark), (dark, dark)]
+    for k in 0..4u64 {
+        let size = sizes[k].to_f64()
+        if size >= JULIA_BAIL {
+            let u = std.f64.sqrt(std.f64.max(0.0, smooth_count(counts[k].to_f64(), size)) / 160.0) * 1.6
+            let away = reach[k].to_f64() * quick_log2(size) * 0.693_147_180_559_945_3 / unit
+            let base = j.palette.at(u)
+            let thread = 0.7 * std.f64.max(0.0, 1.0 - away / 1.4)
+            let (sx, sy) = (nx[k].to_f64(), ny[k].to_f64())
+            colors[k] = (lit(base, relief(sx, sy), thread), lit(base, relief(-sx, -sy), thread))
+        } else if steeps[k].to_f64() >= STEEP {
+            let edge = lit(j.palette.at(1.0), 0.95, 0.7)
+            colors[k] = (edge, edge)
+        }
+    }
+    colors
 }

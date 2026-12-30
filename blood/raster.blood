@@ -13,6 +13,17 @@ pub fn Size.fit(width: f64, height: f64, density: f64, limit: f64) -> Size {
 
 pub fn Size.count(s: Size) -> u64 { s.w * s.h }
 
+/// The nearest grid no larger than `s` whose sides are whole blocks of 16, for code that
+/// works on several pixels at once.
+pub fn Size.blocks(s: Size) -> Size {
+    Size { w: std.num.max(16u64, s.w / 16 * 16), h: std.num.max(16u64, s.h / 16 * 16) }
+}
+
+/// Where a finished picture goes on the canvas: its magnification, the offset of its center
+/// in pixels, and how opaque it is. The browser draws them in order.
+@derive(Copy)
+pub struct Layer { pub picture: u32, pub scale: f64, pub x: f64, pub y: f64, pub alpha: f64 }
+
 @derive(Copy)
 pub struct Rgb { pub r: f64, pub g: f64, pub b: f64 }
 
@@ -53,11 +64,58 @@ pub fn Palette.at(p: Palette, u: f64) -> u32 {
 @inline
 pub fn put_pixel(mut out: [u8], i: u64, color: u32) { std.bytes.store_u32_le_slice(mut out, i * 4, color) }
 
+/// `log2 x` for a positive, ordinary `x`, good to about four decimals and several times
+/// quicker than the exact one.
+@inline
+pub fn quick_log2(x: f64) -> f64 {
+    let bits = x.to_f32().to_bits()
+    let m = std.f32.from_bits((bits & 0x007f_ffffu32) | 0x3f80_0000u32).to_f64()
+    let t = (m - 1.0) / (m + 1.0)
+    let t2 = t * t
+    (bits >> 23).to_f64() - 127.0 + 2.885_390_081_777_927 * t * (1.0 + t2 * (0.333_333_333 + t2 * (0.2 + t2 * 0.142_857_143)))
+}
+
 /// `n + 1 - log2(log |z|)` for an orbit that left the disk of radius 2 at step `n` with
 /// squared modulus `m2`: the escape count without its steps.
 @inline
 pub fn smooth_count(n: f64, m2: f64) -> f64 {
-    n + 1.0 - std.f64.ln(0.5 * std.f64.ln(m2)) / 0.693_147_180_559_945_3
+    n + 1.0 - quick_log2(0.346_573_590_279_972_65 * quick_log2(m2))
+}
+
+/// How brightly a slope facing `(nx, ny)`, a unit vector, catches light from the upper left.
+@inline
+pub fn relief(nx: f64, ny: f64) -> f64 {
+    0.42 + 0.82 * std.f64.max(0.0, (0.6 * (ny - nx) + 1.1) / 1.95)
+}
+
+priv const THREAD: Rgb = Rgb { r: 236.0, g: 216.0, b: 178.0 }
+
+/// `color` under `light`, turning to a pale thread as `thread` goes from 0 to 1.
+@inline
+pub fn lit(color: u32, light: f64, thread: f64) -> u32 {
+    let base = Rgb {
+        r: std.f64.min(255.0, (color & 0xff).to_f64() * light),
+        g: std.f64.min(255.0, ((color >> 8) & 0xff).to_f64() * light),
+        b: std.f64.min(255.0, ((color >> 16) & 0xff).to_f64() * light),
+    }
+    base.mix(THREAD, thread).pack()
+}
+
+/// Folds `next` into the average of the `k` samples before it.
+@inline
+pub fn average(acc: u32, next: u32, k: u32) -> u32 {
+    let half = (k + 1) / 2
+    let r = ((acc & 0xff) * k + (next & 0xff) + half) / (k + 1)
+    let g = (((acc >> 8) & 0xff) * k + ((next >> 8) & 0xff) + half) / (k + 1)
+    let b = (((acc >> 16) & 0xff) * k + ((next >> 16) & 0xff) + half) / (k + 1)
+    0xff00_0000u32 | (b << 16) | (g << 8) | r
+}
+
+/// Where in its pixel the `k`th sample falls, from -0.5 to 0.5: evenly spread however many
+/// are taken, starting from the center.
+pub fn jitter(k: u64) -> Cx {
+    let n = k.to_f64()
+    Cx { re: std.f64.fract(0.5 + n * 0.754_877_666_2) - 0.5, im: std.f64.fract(0.5 + n * 0.569_840_290_9) - 0.5 }
 }
 
 /// A muted color for each direction, closing on itself after a full turn. Takes the

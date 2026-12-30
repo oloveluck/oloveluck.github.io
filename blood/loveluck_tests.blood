@@ -88,26 +88,85 @@ test "the degree climbs to six and returns without a jump" {
     }
 }
 
-test "the Mandelbrot sample knows inside from outside" {
-    let (_, inside) = mandelbrot_sample(-0.1, 0.1, 500)
-    let (spent, _) = mandelbrot_sample(1.0, 1.0, 500)
-    assert inside == 0.0 && spent < 5
+test "the Mandelbrot pair knows inside from outside" {
+    let (ends, _) = mandelbrot_pair([-0.1, 1.0], [0.1, 1.0], 500, 1e-3)
+    assert !ends[0].out && ends[1].out && ends[1].away > 1.0
+    // Not in the parts named outright, but it circles forever, which a repeat gives away.
+    let (caught, steps) = mandelbrot_pair([-0.12, -0.12], [0.75, 0.75], 100000, 1e-6)
+    assert !caught[0].out && steps < 20000
+    // A step count is smooth: neighbours differ by little.
+    let (a, _) = mandelbrot_pair([0.4, 0.40001], [0.4, 0.4], 500, 1e-3)
+    assert near(a[0].count, a[1].count, 0.01)
+}
+
+test "the quick logarithm is close to the real one" {
+    for i in 1..200u64 {
+        let x = std.f64.exp(i.to_f64() * 0.3 - 20.0)
+        assert near(quick_log2(x), std.f64.log2(x), 1e-3)
+    }
+}
+
+test "a dive goes deeper, stays covered, and answers a tap" {
+    let m = Mandelbrot.new(160.0, 120.0, 1.0)
+    let out: Vec<u8> = Vec.filled<u8>(1048576, 0u8)
+    let start = m.view.half
+    for i in 0..900u64 {
+        let tap = i == 500 || i == 501
+        let input = Input { x: 0.2, y: -0.1, held: i == 500, present: tap }
+        let _ = m.frame(i.to_f64() * DT, DT, input, mut out.view_of_mut())
+        let layers = m.layers()
+        assert layers.len() > 0
+        // Something opaque always reaches every edge.
+        let covered = false
+        for l in layers {
+            let half_w = 0.5 * m.size.w.to_f64()
+            let half_h = 0.5 * m.size.h.to_f64()
+            if l.alpha >= 1.0 && half_w * l.scale - std.f64.abs(l.x) > half_w - 0.01 && half_h * l.scale - std.f64.abs(l.y) > half_h - 0.01 { covered = true }
+        }
+        assert covered
+    }
+    assert m.view.half < start * 0.1
+}
+
+test "travelling the gasket keeps its map a rigid motion" {
+    let g = Gasket.new(160.0, 120.0, 1.0)
+    for i in 0..3000u64 { g.travel(Cx.unit(i.to_f64() * 0.01).scale(0.05)) }
+    assert g.a.abs() < 4.0
+    assert near(g.a.abs() * g.a.abs() - g.b.abs() * g.b.abs(), 1.0, 1e-9)
+    for i in 0..3u64 {
+        assert mirror_at(i).sub(mirror_center(i)).abs() < 1e-12
+        // Each mirror around the rim passes through the points where two circles touch the unit circle.
+        assert near(mirror_at(i).sub(circle_at(i).scale(1.0 / REACH)).abs(), std.f64.sqrt(RIM), 1e-12)
+    }
+}
+
+test "the dragon visits each corner at most twice" {
+    let turns: Vec<f64> = [RIGHT_ANGLE for _ in 0..8]
+    let corners: Vec<Cx> = []
+    strip(turns, 0.0, mut corners)
+    assert corners.len() == 257
+    // Legs never repeat, which is what not crossing itself means on a grid.
+    for i in 0..256u64 {
+        let a = corners[i].add(corners[i + 1])
+        for j in i + 1..256u64 { assert corners[j].add(corners[j + 1]).sub(a).abs() > 0.5 }
+    }
 }
 
 test "every piece opens, fills a frame, and refuses a short buffer" {
-    let names: [str; 10] = [
-        "clover", "epicycles", "fern", "hopf", "julia", "knot", "lorenz", "mandelbrot", "mobius", "newton",
-    ]
+    let names: Vec<str> = [e.slug.clone() for e in catalog()]
+    assert names.len() == 13
     let out: Vec<u8> = Vec.filled<u8>(1048576, 0u8)
     let short: Vec<u8> = Vec.filled<u8>(16, 0u8)
     for name in names {
         let .Some(piece) = Piece.open(name, 160.0, 120.0, 1.0) else { assert false; return }
+        let drawn: u64 = 0
         for i in 0..4u64 {
             let (next, n) = (move piece).frame(i.to_f64() * DT, DT, Input { x: 0.2, present: true }, mut out.view_of_mut())
             assert n % 4 == 0
-            if i == 3 { assert n > 0 }
+            drawn += n
             piece = move next
         }
+        assert drawn > 0
         let (_, none) = (move piece).frame(4.0 * DT, DT, Input { x: 0.0 }, mut short.view_of_mut())
         assert none == 0
     }

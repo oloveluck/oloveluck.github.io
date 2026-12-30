@@ -23,17 +23,27 @@ pub fn catalog() -> Vec<Entry> {
             hint: "Drag to spin it.",
         },
         Entry {
-            slug: "mandelbrot", title: "mandelbrot set", settle: 60,
-            about: "Start at zero and repeat z → z² + c. The dark body is every c that never escapes, and the tour stops at six places along its edge.",
-            hint: "Tap anywhere to go deeper.",
+            slug: "mandelbrot", title: "mandelbrot set", settle: 16,
+            about: "Start at zero and repeat z → z² + c. The dark body is every c that never escapes, and its edge has no end: each dive magnifies it up to a trillion times.",
+            hint: "Tap anywhere to dive there.",
         },
         Entry {
-            slug: "julia", title: "julia set", settle: 40,
+            slug: "julia", title: "julia set", settle: 2,
             about: "The Mandelbrot rule, z → z² + c, with c held still and the starting point varied instead. As c moves, the set joins up and falls to dust.",
             hint: "Move the pointer to choose c.",
         },
         Entry {
-            slug: "newton", title: "newton fractal", settle: 60,
+            slug: "flame", title: "fractal flame", settle: 90,
+            about: "Millions of points hop between three bent maps picked at random. Each leaves a speck of its color, and the crowd turns into ribbons and veils.",
+            hint: "Move the pointer to bend it.",
+        },
+        Entry {
+            slug: "gasket", title: "apollonian gasket", settle: 1,
+            about: "Circles packed into the gaps between circles, forever. Four mirrors make all of them, and circles that touch never share a color.",
+            hint: "Drag to travel through it.",
+        },
+        Entry {
+            slug: "newton", title: "newton fractal", settle: 2,
             about: "Newton’s method hunting for the roots of a polynomial from every starting point at once. Color says which root it found, and brightness how long it took.",
             hint: "Move the pointer to move the roots.",
         },
@@ -51,6 +61,11 @@ pub fn catalog() -> Vec<Entry> {
             slug: "fern", title: "barnsley fern", settle: 60,
             about: "One point, moved over and over by one of four maps picked at random. The places it lands draw a fern made of smaller copies of itself.",
             hint: "Move the pointer to blow on it.",
+        },
+        Entry {
+            slug: "dragon", title: "dragon curve", settle: 780,
+            about: "A strip of paper folded in half eleven times, always the same way, then opened until every crease is a right angle. It never crosses itself.",
+            hint: "Move the pointer to curl and straighten it.",
         },
         Entry {
             slug: "knot", title: "torus knots", settle: 40,

@@ -1,4 +1,4 @@
-/// The maths behind oloveluck.github.io: ten animated pieces and the catalog that describes
+/// The maths behind oloveluck.github.io: the animated pieces and the catalog that describes
 /// them. No dependencies and no capabilities.
 Package {
     name: "loveluck"

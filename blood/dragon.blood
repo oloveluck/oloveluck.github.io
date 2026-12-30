@@ -1,0 +1,130 @@
+/// The dragon curve: a strip of paper folded in half over and over, always the same way, then
+/// opened until every crease is a right angle. It opens one fold at a time, uncurls until it is
+/// nearly straight, and folds itself up again.
+namespace loveluck
+
+priv const FOLDS: u64 = 11
+priv const FEWER_FOLDS: u64 = 9
+priv const OPENING: f64 = 1.05
+priv const REST_OPEN: f64 = 6.0
+priv const UNCURL: f64 = 14.0
+priv const RIGHT_ANGLE: f64 = 1.570_796_326_794_896_6
+/// Corners drawn in one stroke, so that color can run along the strip.
+priv const STROKE_CORNERS: u64 = 16
+
+pub struct Dragon {
+    priv scene: Scene
+    priv width: f64
+    priv height: f64
+    priv folds: u64
+    /// How far a pointer has uncurled it: 1 is a dragon, 0 nearly a line.
+    priv curl: f64
+    priv corners: Vec<Cx>
+}
+
+pub fn Dragon.new(width: f64, height: f64) -> Dragon {
+    let folds = if std.f64.min(width, height) < 320.0 { FEWER_FOLDS } else { FOLDS }
+    Dragon { scene: Scene.new(), width, height, folds, curl: 1.0, corners: [] }
+}
+
+/// The corners of a strip with `folds` creases of each depth opened to `turn(depth)`, starting
+/// at the origin with legs of length 1.
+pub fn strip(turns: [f64], heading: f64, mut out: Vec<Cx>) {
+    out.clear()
+    let p = Cx {}
+    let angle = heading
+    out.push(p)
+    let legs = 1u64 << turns.len()
+    for i in 1..=legs {
+        p = p.add(Cx.unit(angle))
+        out.push(p)
+        if i == legs { break }
+        // The crease after leg i was made by the fold numbered by i's lowest set bit.
+        let depth: u64 = 0
+        while (i >> depth) & 1 == 0 { depth += 1 }
+        let way: f64 = if (i >> (depth + 1)) & 1 == 0 { 1.0 } else { -1.0 }
+        angle += way * turns[depth]
+    }
+}
+
+/// How open the strip is at `t`: creases opened, the angle of the one opening now, and the
+/// curl of them all.
+priv fn Dragon.pose(d: Dragon, t: f64) -> (u64, f64, f64) {
+    let opening = OPENING * d.folds.to_f64()
+    let whole = 2.0 * opening + REST_OPEN * 2.0 + UNCURL
+    let u = std.f64.rem_euclid(t, whole)
+    let shut = if u > whole - opening { whole - u } else { u }
+    if shut < opening {
+        let k = std.f64.floor(shut / OPENING)
+        return (k.to_u64(), ease(shut / OPENING - k), 1.0)
+    }
+    let v = (u - opening - REST_OPEN) / UNCURL
+    let curl = if v > 0.0 && v < 1.0 { 0.5 + 0.5 * std.f64.cos(std.f64.TAU * v) } else { 1.0 }
+    (d.folds, 0.0, curl)
+}
+
+pub fn Dragon.frame(mut d: Dragon, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
+    let (done, part, curl) = d.pose(t)
+    let goal = if input.present && done == d.folds { std.f64.clamp(0.5 + 0.62 * input.x, 0.0, 1.0) } else { curl }
+    d.curl += (goal - d.curl) * chase(if input.present { 3.0 } else { 6.0 }, dt)
+    let open = RIGHT_ANGLE * (0.1 + 0.9 * d.curl)
+    let turns: Vec<f64> = []
+    // Each half-turn swings the whole curve, so turn the other way to hold it steady.
+    let heading = 0.35 + 0.035 * t
+    for _ in 0..done {
+        turns.push(open)
+        heading -= open * 0.5
+    }
+    if done < d.folds {
+        let turn = std.f64.PI - RIGHT_ANGLE * part
+        turns.push(turn)
+        heading -= (std.f64.PI - turn) * 0.5
+    }
+    strip(turns, heading, mut d.corners)
+    let low = d.corners[0]
+    let high = low
+    for c in d.corners {
+        low = Cx { re: std.f64.min(low.re, c.re), im: std.f64.min(low.im, c.im) }
+        high = Cx { re: std.f64.max(high.re, c.re), im: std.f64.max(high.im, c.im) }
+    }
+    let span = high.sub(low)
+    let scale = std.f64.min(d.width * 0.8 / (span.re + 0.4), d.height * 0.78 / (span.im + 0.4))
+    let mid = low.add(high).scale(0.5)
+    d.scene.clear()
+    let legs = d.corners.len() - 1
+    let width = std.f64.clamp(scale * 0.22, 0.9, 2.2)
+    let start: u64 = 0
+    // Each stroke runs from the middle of one leg to the middle of another, rounding the corners.
+    while start < legs {
+        let end = std.num.min(legs, start + STROKE_CORNERS)
+        let from = d.place(start, scale, mid)
+        d.scene.point(from)
+        for i in start + 1..=end {
+            let to = d.place(i, scale, mid)
+            if i == legs {
+                d.scene.point(to)
+                break
+            }
+            let c = d.corners[i].sub(mid).scale(scale)
+            let bend = V3 { x: (from.x + 2.0 * c.re + to.x) * 0.25, y: (from.y + 2.0 * c.im + to.y) * 0.25, z: 0.0 }
+            d.scene.point(bend)
+            d.scene.point(to)
+            from = to
+        }
+        let u = start.to_f64() / legs.to_f64()
+        d.scene.finish(Ink {
+            r: (92.0 + 146.0 * u).to_u8(), g: (150.0 + 44.0 * u).to_u8(), b: (182.0 - 48.0 * u).to_u8(),
+            width, alpha: 0.92,
+        })
+        start = end
+    }
+    d.scene.project(1000.0, d.width, d.height, mut out)
+}
+
+/// The middle of leg `i`, or the strip's end for the last.
+priv fn Dragon.place(d: Dragon, i: u64, scale: f64, mid: Cx) -> V3 {
+    let legs = d.corners.len() - 1
+    let p = if i == 0 { d.corners[0] } else if i == legs { d.corners[legs] } else { d.corners[i].add(d.corners[i + 1]).scale(0.5) }
+    let q = p.sub(mid).scale(scale)
+    V3 { x: q.re, y: q.im, z: 0.0 }
+}
