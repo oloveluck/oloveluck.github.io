@@ -252,7 +252,7 @@ pub fn mandelbrot_pair(cr: [f64; 2], ci: [f64; 2], limit: u64, unit: f64) -> ([E
     for i in 0..2u64 {
         let (zx, zy, wx, wy) = (x.lane(i), y.lane(i), dx.lane(i), dy.lane(i))
         let m2 = zx * zx + zy * zy
-        if (inside >> i) & 1u32 == 1u32 || m2 < BAIL { continue }
+        if (inside >> i.to_u32()) & 1u32 == 1u32 || m2 < BAIL { continue }
         let r = std.f64.sqrt(m2)
         let grown = std.f64.max(1e-300, std.f64.sqrt(wx * wx + wy * wy))
         ends[i] = Escape {
