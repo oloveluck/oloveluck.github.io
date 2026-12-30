@@ -26,11 +26,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install clang and wasm-ld
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends clang lld
-
       - name: Install Blood
         run: |
           set -euo pipefail
@@ -58,6 +53,11 @@ jobs:
 
       - name: Check
         run: blood check --all-errors
+
+      - name: Install clang and wasm-ld
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang lld
 
       - name: Test
         run: blood test

@@ -6,7 +6,7 @@ namespace app
 pub enum Tone { Body, Strong, Code, Quiet, Title, Heading }
 
 /// A stretch of text in one style. `link` indexes `Prose.links`.
-@derive(Clone, Eq, Show)
+@derive(Eq, Show)
 pub struct Run { pub text: str, pub tone: Tone, pub link: Option<u64> }
 
 @derive(Copy, Eq, Show)
