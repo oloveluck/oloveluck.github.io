@@ -1,0 +1,185 @@
+/// Markdown, laid out on a monospaced grid. Parsing gives blocks of styled text; `wrap` breaks
+/// them into lines of a given width, and only that runs again when the window changes.
+namespace app
+
+@derive(Copy, Eq, Show)
+pub enum Tone { Body, Strong, Code, Quiet, Title, Heading }
+
+/// A stretch of text in one style. `link` indexes `Prose.links`.
+@derive(Clone, Eq, Show)
+pub struct Run { pub text: str, pub tone: Tone, pub link: Option<u64> }
+
+@derive(Copy, Eq, Show)
+pub enum Shape { Text, Code, Quote, Rule }
+
+/// `indent` is in characters and `gap` is the space above in points.
+pub struct Chunk { pub shape: Shape, pub runs: Vec<Run>, pub indent: u64, pub marker: str, pub gap: f64 }
+
+pub struct Prose { pub chunks: Vec<Chunk>, pub links: Vec<str> }
+
+pub struct Row { pub shape: Shape, pub runs: Vec<Run>, pub indent: u64, pub gap: f64 }
+
+pub fn Prose.empty() -> Prose { Prose { chunks: [], links: [] } }
+
+pub fn width_of(s: str) -> u64 {
+    let n: u64 = 0
+    for _c: u32 in s.chars() { n += 1 }
+    n
+}
+
+priv fn text_of(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+priv fn read_runs(mut inl: md.Inlines, text: [u8], base: Tone, mut links: Vec<str>) -> Vec<Run> {
+    let runs: Vec<Run> = []
+    let strong: u64 = 0
+    let link: Option<u64> = .None
+    inl.parse(text, { e =>
+        let tone = if strong > 0 && base == Tone.Body { Tone.Strong } else { base }
+        match e {
+            .Text { text } => runs.push(Run { text: text_of(text), tone, link })
+            .Code { text } => runs.push(Run { text: text_of(text), tone: Tone.Code, link })
+            .Autolink { text, .. } => {
+                links.push(text_of(text))
+                runs.push(Run { text: text_of(text), tone, link: .Some(links.len() - 1) })
+            }
+            .Open { .. } => strong += 1
+            .Close { .. } => { if strong > 0 { strong -= 1 } }
+            .Link { dest, .. } => {
+                links.push(text_of(dest))
+                link = .Some(links.len() - 1)
+            }
+            .EndLink => link = .None
+            .Break { .. } => runs.push(Run { text: " ", tone, link: .None })
+            .Html { .. } | .Image { .. } | .EndImage => {}
+        }
+    })
+    runs
+}
+
+pub fn Prose.parse(source: str) -> Prose {
+    let chunks: Vec<Chunk> = []
+    let links: Vec<str> = []
+    let depth: u64 = 0
+    let quotes: u64 = 0
+    let marker = ""
+    md.parse_events(source, .Gfm, { (batch: md.Batch, mut inl: md.Inlines) =>
+        for i in 0..batch.events.len() {
+            let indent = depth * 3
+            match batch.events[i] {
+                .Heading { level, text } => {
+                    let tone = if level == 1 { Tone.Title } else { Tone.Heading }
+                    let gap = if chunks.len() == 0 { 0.0 } else { 38.0 }
+                    chunks.push(Chunk { shape: Shape.Text, runs: read_runs(mut inl, text.slice(batch.text), tone, mut links), indent, marker: "", gap })
+                }
+                .Para { text, .. } => {
+                    let tight = md.is_tight_para(batch.events, i)
+                    let shape = if quotes > 0 { Shape.Quote } else { Shape.Text }
+                    let tone = if quotes > 0 { Tone.Quiet } else { Tone.Body }
+                    let gap = if tight { 9.0 } else { 21.0 }
+                    chunks.push(Chunk { shape, runs: read_runs(mut inl, text.slice(batch.text), tone, mut links), indent, marker: marker.clone(), gap })
+                    marker = ""
+                }
+                .Code { text, .. } => {
+                    let gap = 21.0
+                    for line in text_of(text.slice(batch.text)).trim_end().split("\n") {
+                        chunks.push(Chunk { shape: Shape.Code, runs: [Run { text: line.clone(), tone: Tone.Code, link: .None }], indent, marker: "", gap })
+                        gap = 0.0
+                    }
+                }
+                .Table { text, .. } => {
+                    let gap = 21.0
+                    for line in text_of(text.slice(batch.text)).trim_end().split("\n") {
+                        chunks.push(Chunk { shape: Shape.Code, runs: [Run { text: line.clone(), tone: Tone.Body, link: .None }], indent, marker: "", gap })
+                        gap = 0.0
+                    }
+                }
+                .Rule => chunks.push(Chunk { shape: Shape.Rule, runs: [], indent, marker: "", gap: 30.0 })
+                .Quote { count } => quotes += count
+                .EndQuote { count } => quotes = std.u64.saturating_sub(quotes, count)
+                .Item { kind, position, .. } => {
+                    if position is .First { .. } { depth += 1 }
+                    marker = match kind {
+                        .Bullet => "·",
+                        .Ordered { start } => "$start.",
+                    }
+                }
+                .EndList { count, .. } => depth = std.u64.saturating_sub(depth, count)
+                .EndItem | .Raw { .. } => {}
+            }
+        }
+    })
+    Prose { chunks, links }
+}
+
+/// Adds `text` to a line, joining the run before it when the style matches.
+priv fn append(mut line: Vec<Run>, text: str, tone: Tone, link: Option<u64>) {
+    let n = line.len()
+    if n > 0 && line[n - 1].tone == tone && line[n - 1].link == link {
+        line[n - 1].text.push(text)
+        return
+    }
+    line.push(Run { text: text.clone(), tone, link })
+}
+
+/// Breaks every chunk into rows of at most `cols` characters. A longer word gets its own row.
+pub fn Prose.wrap(p: Prose, cols: u64) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for c in p.chunks {
+        if c.shape == Shape.Rule || c.shape == Shape.Code {
+            rows.push(Row { shape: c.shape, runs: c.runs.clone(), indent: c.indent, gap: c.gap })
+            continue
+        }
+        let room = std.num.max(8u64, std.u64.saturating_sub(cols, c.indent))
+        // A word is what lies between spaces, and may change style partway through.
+        let word: Vec<Run> = []
+        let line: Vec<Run> = []
+        let used: u64 = 0
+        let gap = c.gap
+        let indent = c.indent
+        if c.marker.len() > 0 {
+            let lead = std.num.max(2u64, width_of(c.marker) + 1)
+            indent = std.u64.saturating_sub(c.indent, lead)
+            let pad = c.marker.clone()
+            while width_of(pad) < lead { pad.push(" ") }
+            line.push(Run { text: pad, tone: Tone.Quiet, link: .None })
+        }
+        let fresh = true
+        let spaced = false
+        for k in 0..=c.runs.len() {
+            let pieces: Vec<str> = []
+            if k < c.runs.len() { for s in c.runs[k].text.split(" ") { pieces.push(s.clone()) } } else { pieces.push(""); pieces.push("") }
+            for j in 0..pieces.len() {
+                if j > 0 {
+                    let size: u64 = 0
+                    for w in word { size += width_of(w.text) }
+                    if size > 0 {
+                        if !fresh && used + 1 + size > room {
+                            rows.push(Row { shape: c.shape, runs: line.clone(), indent, gap })
+                            line.clear()
+                            indent = c.indent
+                            gap = 0.0
+                            used = 0
+                            fresh = true
+                        }
+                        if !fresh && spaced {
+                            // The space belongs to a link only when the link carries on past it.
+                            let last = line[line.len() - 1].link
+                            if last == word[0].link { append(mut line, " ", word[0].tone, last) } else { append(mut line, " ", Tone.Body, .None) }
+                            used += 1
+                        }
+                        for w in word { append(mut line, w.text, w.tone, w.link) }
+                        used += size
+                        fresh = false
+                        word.clear()
+                    }
+                    spaced = true
+                }
+                if k < c.runs.len() && pieces[j].len() > 0 {
+                    word.push(Run { text: pieces[j].clone(), tone: c.runs[k].tone, link: c.runs[k].link })
+                }
+            }
+        }
+        if line.len() > 0 { rows.push(Row { shape: c.shape, runs: line.clone(), indent, gap }) }
+    }
+    rows
+}

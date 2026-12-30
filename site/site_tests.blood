@@ -20,12 +20,12 @@ test "the whole site is written" {
         std.sys.Fs.make_dir_all("/repo/opinions")?
         std.sys.Fs.make_dir_all("/repo/web")?
         std.sys.write_text("/repo/opinions/2026-01-02-hi.md", "---\ntitle: Hi\ndate: 2026-01-02\n---\nBody\n")?
-        std.sys.write_text("/repo/web/home.html", "<main>me</main>")?
+        std.sys.write_text("/repo/web/home.md", "about *me*")?
         std.sys.write_text("/repo/web/llms.txt", "# Me\n{{opinions}}\n{{lab}}\n")?
         generate("/repo", "/out")?
-        assert std.sys.Fs.read_text("/out/index.html")?.contains("<main>me</main>")
+        assert std.sys.Fs.read_text("/out/index.html")?.contains("about <em>me</em>")
         assert std.sys.Fs.read_text("/out/opinions/2026-01-02-hi/index.html")?.contains("<p>Body</p>")
-        for p in pieces() { assert std.sys.Fs.exists("/out/lab/${p.slug}/index.html")? }
+        for p in loveluck.catalog() { assert std.sys.Fs.exists("/out/lab/${p.slug}/index.html")? }
         let llms = std.sys.Fs.read_text("/out/llms.txt")?
         assert llms.contains("/opinions/2026-01-02-hi.md") && llms.contains("/lab/hopf/") && !llms.contains("{{")
     }

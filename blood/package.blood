@@ -1,11 +1,8 @@
-/// The maths behind oloveluck.github.io, compiled to a freestanding WebAssembly module.
-/// Zero imports and zero capabilities: the page hands it time and pointer input, and it
-/// writes draw commands into a buffer the page owns.
+/// The maths behind oloveluck.github.io: ten animated pieces and the catalog that describes
+/// them. No dependencies and no capabilities.
 Package {
     name: "loveluck"
     src: "."
-    entry: "loveluck.root"
     caps: []
     test_caps: []
-    ffi: Ffi { symbols: ["site_*"] }
 }

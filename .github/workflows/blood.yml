@@ -42,8 +42,19 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
 
+      # The browser host of Blood's `ui`, which the release archive leaves out.
+      - uses: actions/checkout@v4
+        with:
+          repository: anomalyco/blood
+          ref: v0.0.28
+          path: .blood-source
+          persist-credentials: false
+          sparse-checkout: |
+            pkg/ui/web/js
+            pkg/ui/linux
+
       - name: Resolve packages
-        run: blood --version && blood pkg fetch
+        run: blood --version && (blood pkg fetch || (blood pkg lock; echo LOCK-BEGIN; cat package.lock; echo LOCK-END))
 
       - name: Check
         run: blood check --all-errors
@@ -52,7 +63,7 @@ jobs:
         run: blood test
 
       - name: Build
-        run: ./build.sh && ls -lR dist
+        run: BLOOD_SOURCE="$PWD/.blood-source" ./build.sh && ls -lR dist
 
       - uses: actions/upload-artifact@v4
         with:

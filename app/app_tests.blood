@@ -1,0 +1,48 @@
+namespace app
+
+test "words wrap at the width and keep their style across a break" {
+    let p = Prose.parse("one **two three** four [five six](/x)\n")
+    let rows = p.wrap(9)
+    let lines: Vec<str> = []
+    for r in rows {
+        let line = ""
+        for run in r.runs { line.push(run.text) }
+        assert width_of(line) <= 9
+        lines.push(line)
+    }
+    assert lines[0] == "one two" && lines[1] == "three" && rows[1].runs[0].tone == Tone.Strong
+    assert p.links.len() == 1 && p.links[0] == "/x"
+}
+
+test "lists hang from their markers" {
+    let rows = Prose.parse("- alpha beta gamma\n- delta\n").wrap(14)
+    assert rows[0].indent < rows[1].indent && rows[0].runs[0].text.starts_with("·")
+}
+
+test "every page draws, and a link leads somewhere" {
+    let pages: [str; 5] = ["home", "lab", "lab/knot", "lab/julia", "opinion"]
+    for page in pages {
+        let m = Model.new(900.0, 700.0, false)
+        let s = ui.web.Surface.open<Msg>(900.0, 700.0, false)
+        m.show(page, "# Title\n\nSome [text](/there).\n")
+        for i in 0..4u64 {
+            m.tick(i.to_f64() / 60.0)
+            s.win.invalidate()
+            let h = s.step_with(mut m, i * 16_666_667, 0u32, 0u32, 0i32, 0i32, draw, on)
+            if i == 3 { assert h.quads + h.runs + h.strokes + h.surfaces > 0u32 }
+        }
+        assert m.leaving == ""
+    }
+    let m = Model.new(900.0, 700.0, false)
+    m.show("opinion", "[text](/there)\n")
+    let _ = on(mut m, Msg.Follow(0), ui.Cmds.new<Msg>())
+    assert m.leaving == "/there"
+}
+
+test "a drag scrolls and a press does not" {
+    let m = Model.new(400.0, 700.0, false)
+    m.show("opinion", "text\n")
+    assert m.drag_page(ui.engine.EV_DOWN, 1000i32, 0.0) == 0i32
+    assert m.drag_page(ui.engine.EV_MOVE, 1010i32, 0.01) == 0i32
+    assert m.drag_page(ui.engine.EV_MOVE, 1400i32, 0.02) == 400i32
+}

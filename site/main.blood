@@ -10,13 +10,17 @@ priv fn write(out: str, path: str, text: str) needs { std.sys.Fs } fails { std.s
 
 pub fn generate(repo: str, out: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadPost } {
     let posts = read_posts(std.path.join(repo, "opinions"))?
-    let all = pieces()
-    write(out, "index.html", home(std.sys.Fs.read_text(std.path.join(repo, "web/home.html"))?.trim()))?
+    let all = loveluck.catalog()
+    let front = std.sys.Fs.read_text(std.path.join(repo, "web/home.md"))?.trim()
+    write(out, "index.html", home(front))?
+    write(out, "index.md", front)?
     write(out, "404.html", missing())?
+    write(out, "404.md", MISSING)?
     write(out, "opinions/index.html", opinions(posts))?
+    write(out, "opinions/index.md", opinions_list(posts))?
     for p in posts {
         write(out, "opinions/${p.slug}/index.html", opinion(p))?
-        write(out, "opinions/${p.slug}.md", "# ${p.title}\n\n${p.date}, by Owen Loveluck\n\n${p.body}\n")?
+        write(out, "opinions/${p.slug}.md", opinion_text(p))?
     }
     write(out, "lab/index.html", lab(all))?
     let n = all.len()

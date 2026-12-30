@@ -1,5 +1,5 @@
-/// `blood` is the maths, compiled to WebAssembly. `site` writes the pages.
+/// `blood` is the maths, `app` is the site people see, and `site` writes the files it ships in.
 Workspace {
-    members: ["blood", "site"]
+    members: ["blood", "app", "site"]
     toolchain: "0.0.28"
 }

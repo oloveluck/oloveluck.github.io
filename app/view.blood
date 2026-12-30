@@ -1,0 +1,245 @@
+/// Every page, drawn with Blood's `ui`.
+namespace app
+
+priv const GROUND: u32 = 0x0a0a0au32
+priv const TEXT: u32 = 0xb4b8bbu32
+priv const BRIGHT: u32 = 0xeceeefu32
+priv const QUIET: u32 = 0x868c91u32
+priv const COOL: u32 = 0x8fc4dcu32
+priv const WARM: u32 = 0xdcb074u32
+priv const LINE: u32 = 0x24282bu32
+priv const LINE_PT: f64 = 25.0
+
+priv fn pt(x: f64) -> ui.Sizing { ui.Sizing.Fixed { pt: x.to_f32() } }
+
+priv fn mono(size: f64, align: ui.TextAlign) -> ui.Font { ui.Font.aligned(size.to_f32(), ui.FACE_MONO, align) }
+
+/// Plain text in one color.
+priv fn ink(mut v: ui.View<Msg>, color: u32, size: f64) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ui.Color.from_rgb(color, 1.0)), font: mono(size, .Left), pad: ui.Insets.zero(), skip_text_measure: true })
+}
+
+/// Text that can be pressed.
+priv fn link_ink(mut v: ui.View<Msg>, color: u32, size: f64) -> ui.StyleId {
+    let clear = Option.Some(ui.Color.clear())
+    v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(color, 1.0))
+        hover_color: .Some(ui.Color.from_rgb(if color == BRIGHT { COOL } else { BRIGHT }, 1.0))
+        bg: clear, hover_bg: clear, pressed_bg: clear
+        font: mono(size, .Left), pad: ui.Insets.zero(), radius: 3.0, skip_text_measure: true
+    })
+}
+
+priv fn tone_color(t: Tone) -> u32 {
+    match t {
+        .Body => TEXT,
+        .Strong | .Title | .Heading => BRIGHT,
+        .Code => WARM,
+        .Quiet => QUIET,
+    }
+}
+
+priv fn chars(m: Model, text: str, size: f64) -> f64 { width_of(text).to_f64() * m.cell * size }
+
+/// A link as wide as its text.
+priv fn link(m: Model, mut v: ui.View<Msg>, key: str, text: str, color: u32, size: f64, msg: Msg) {
+    let st = link_ink(mut v, color, size)
+    v.button_box(key, text, pt(chars(m, text, size) + 2.0), pt(LINE_PT), st, msg)
+}
+
+/// How much a stroke is dimmed so the words over it stay readable.
+priv fn veil(m: Model, p: ui.canvas.Pt) -> f32 {
+    if m.page != Page.Home { return 1.0 }
+    let x = (p.x.to_f64() - m.width / 2.0) / 300.0
+    let y = (p.y.to_f64() - m.height / 2.0) / 170.0
+    (0.2 + 0.8 * loveluck.ease((std.f64.sqrt(x * x + y * y) - 0.6) / 0.5)).to_f32()
+}
+
+/// A running piece: strokes on canvases, or a slot the browser fills with its pixels.
+priv fn stage(m: Model, mut v: ui.View<Msg>, at: u64) {
+    let s = m.stages[at]
+    if s.grid is .Some(_) {
+        v.surface("pixels", at.to_u32(), pt(s.width), pt(s.height))
+        return
+    }
+    let size = ui.Size.new(s.width.to_f32(), s.height.to_f32())
+    let n = s.strokes.len()
+    let sheets = (n + ui.canvas.CTX_STROKES - 1) / ui.canvas.CTX_STROKES
+    for k in 0..sheets {
+        v.canvas_static("sheet$k", size, |mut c| {
+            for i in k * ui.canvas.CTX_STROKES..std.num.min(n, (k + 1) * ui.canvas.CTX_STROKES) {
+                let k = s.strokes[i]
+                let look = ui.canvas.StrokeStyle { width: k.width, ink: k.ink.scale_alpha(veil(m, k.from)) }
+                if k.straight { c.line(k.from, k.to, look) } else { c.quad_bezier(k.from, k.bend, k.to, look) }
+            }
+        })
+    }
+}
+
+/// The stage of a page, which can be grabbed.
+priv fn grabbable(m: Model, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("stage", ui.Box { w: .Fill, h: pt(m.stage_height()), style: clip }, |mut v| { stage(m, mut v, 0) })
+    v.on_drag(|ev| match ev.kind {
+        .Start => Option.Some(Msg.Grab(true)),
+        .End | .Cancel => Option.Some(Msg.Grab(false)),
+        .Move => Option.None,
+    })
+}
+
+priv fn row_height(r: Row) -> f64 {
+    if r.shape == Shape.Rule { return 1.0 }
+    if r.runs.len() > 0 && r.runs[0].tone == Tone.Title { return 32.0 }
+    LINE_PT
+}
+
+/// The page's text, one row of runs per line.
+priv fn prose(m: Model, mut v: ui.View<Msg>, justify: ui.Justify) {
+    for i in 0..m.rows.len() {
+        let r = m.rows[i]
+        let pad = ui.Insets { left: (r.indent.to_f64() * m.cell * TEXT_SIZE).to_f32(), top: r.gap.to_f32(), right: 0.0, bottom: 0.0 }
+        if r.shape == Shape.Rule {
+            v.col("row$i", ui.Box { w: .Fill, h: pt(1.0 + r.gap), pad }, |mut v| {
+                let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(LINE, 1.0)) })
+                v.rect("line", ui.Box { w: .Fill, h: pt(1.0), style: st })
+            })
+            continue
+        }
+        let h = row_height(r)
+        v.row("row$i", ui.Box { w: .Fill, h: pt(h + r.gap), pad, justify }, |mut v| {
+            for k in 0..r.runs.len() {
+                let run = r.runs[k]
+                let w = pt(chars(m, run.text, TEXT_SIZE))
+                if run.link is .Some(target) {
+                    let st = link_ink(mut v, if m.page == Page.Home { BRIGHT } else { COOL }, TEXT_SIZE)
+                    v.button_box("run$k", run.text, w, pt(h), st, Msg.Follow(target))
+                } else {
+                    let st = ink(mut v, tone_color(run.tone), TEXT_SIZE)
+                    v.text_box("run$k", run.text, w, pt(h), st)
+                }
+            }
+        })
+    }
+}
+
+priv fn home(m: Model, mut v: ui.View<Msg>) {
+    grabbable(m, mut v)
+    v.col("over", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+        v.col("card", ui.Box { w: pt(m.column()), h: .Hug }, |mut v| { prose(m, mut v, .Center) })
+    })
+}
+
+priv fn writing(m: Model, mut v: ui.View<Msg>) {
+    v.scroll("page", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(24.0, 48.0) }, |mut v| {
+        v.col("column", ui.Box { w: pt(m.column()), h: .Hug }, |mut v| { prose(m, mut v, .Start) })
+    })
+}
+
+priv fn card(m: Model, mut v: ui.View<Msg>, i: u64, width: f64) {
+    let s = m.stages[i]
+    let lit = m.hovered == .Some(i)
+    let frame = v.style(ui.Style {
+        border_w: 1.0, radius: 4.0, clip_children: true
+        border: .Some(ui.Color.from_rgb(if lit { 0x4a5055u32 } else { LINE }, 1.0))
+    })
+    v.col("card$i", ui.Box { w: pt(width), h: .Hug, gap: 6.0 }, |mut v| {
+        v.describe_label(m.catalog[i].title)
+        v.stack("frame", ui.Box { w: pt(width), h: pt(s.height), style: frame }, |mut v| { stage(m, mut v, i) })
+        let st = ink(mut v, if lit { BRIGHT } else { QUIET }, TEXT_SIZE)
+        v.text_box("title", m.catalog[i].title, .Fill, pt(LINE_PT), st)
+    })
+    v.on_click(Msg.Go(Place.Show(i)))
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), |e| match e.kind {
+        .Move => if lit { ui.Reply<Msg>.Pass } else { ui.Reply<Msg>.Send(Msg.Hover(i)) },
+        .Leave => ui.Reply<Msg>.Send(Msg.Unhover(i)),
+        _ => ui.Reply<Msg>.Pass,
+    })
+}
+
+priv fn lab(m: Model, mut v: ui.View<Msg>) {
+    let (cols, width) = m.gallery()
+    let full = width * cols.to_f64() + CARD_GAP * (cols - 1).to_f64()
+    let n = m.stages.len()
+    v.scroll("page", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(24.0, 48.0) }, |mut v| {
+        v.col("column", ui.Box { w: pt(full), h: .Hug, gap: CARD_GAP.to_f32() }, |mut v| {
+            link(m, mut v, "back", "← owen loveluck", QUIET, TEXT_SIZE, Msg.Go(Place.Front))
+            let st = ink(mut v, BRIGHT, 16.0)
+            v.text_box("title", "lab", .Fill, pt(LINE_PT), st)
+            v.describe_heading()
+            for r in 0..(n + cols - 1) / cols {
+                v.row("shelf$r", ui.Box { w: .Fill, h: .Hug, gap: CARD_GAP.to_f32() }, |mut v| {
+                    for i in r * cols..std.num.min(n, (r + 1) * cols) { card(m, mut v, i, width) }
+                })
+            }
+        })
+    })
+}
+
+/// Words wrapped to `width` points, for text that is not markdown.
+priv fn paragraph(m: Model, mut v: ui.View<Msg>, key: str, text: str, color: u32, size: f64, width: f64) {
+    let rows = Prose { chunks: [Chunk { shape: Shape.Text, runs: [Run { text: text.clone(), tone: Tone.Body, link: .None }], indent: 0, marker: "", gap: 0.0 }], links: [] }
+        .wrap((width / (m.cell * size)).to_u64())
+    let st = ink(mut v, color, size)
+    v.col(key, ui.Box { w: pt(width), h: .Hug }, |mut v| {
+        for i in 0..rows.len() { v.text_box("l$i", rows[i].runs[0].text, .Fill, pt(size * 1.6), st) }
+    })
+}
+
+priv fn plate(m: Model, mut v: ui.View<Msg>) -> ui.StyleId {
+    let alpha: f32 = if m.narrow() { 0.0 } else { 0.72 }
+    v.style(ui.Style { bg: .Some(ui.Color.from_rgb(GROUND, alpha)), radius: 4.0 })
+}
+
+priv fn caption(m: Model, mut v: ui.View<Msg>, i: u64) {
+    let words = std.f64.min(400.0, m.width - 60.0)
+    let st = plate(m, mut v)
+    v.col("caption", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(14.0, 11.0), gap: 5.0, style: st }, |mut v| {
+        paragraph(m, mut v, "title", m.catalog[i].title, BRIGHT, 14.0, words)
+        paragraph(m, mut v, "about", m.catalog[i].about, TEXT, 13.0, words)
+        paragraph(m, mut v, "hint", m.catalog[i].hint, QUIET, 13.0, words)
+    })
+}
+
+priv fn pager(m: Model, mut v: ui.View<Msg>, i: u64) {
+    let n = m.catalog.len()
+    let st = plate(m, mut v)
+    v.row("pager", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(14.0, 4.0), gap: 22.0, style: st }, |mut v| {
+        link(m, mut v, "pause", if m.playing { "pause" } else { "play" }, TEXT, TEXT_SIZE, Msg.Pause)
+        link(m, mut v, "prev", "prev", TEXT, TEXT_SIZE, Msg.Go(Place.Show((i + n - 1) % n)))
+        link(m, mut v, "next", "next", TEXT, TEXT_SIZE, Msg.Go(Place.Show((i + 1) % n)))
+    })
+}
+
+/// One piece filling the window, with its words and controls over it.
+priv fn exhibit(m: Model, mut v: ui.View<Msg>, i: u64) {
+    grabbable(m, mut v)
+    let top = plate(m, mut v)
+    v.col("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), justify: .SpaceBetween }, |mut v| {
+        v.row("top", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(14.0, 4.0), style: top }, |mut v| {
+            link(m, mut v, "back", "← lab", TEXT, TEXT_SIZE, Msg.Go(Place.Gallery))
+        })
+        if m.narrow() {
+            v.col("bottom", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+                caption(m, mut v, i)
+                pager(m, mut v, i)
+            })
+        } else {
+            v.row("bottom", ui.Box { w: .Fill, h: .Hug, align: .End, justify: .SpaceBetween }, |mut v| {
+                caption(m, mut v, i)
+                pager(m, mut v, i)
+            })
+        }
+    })
+}
+
+pub fn draw(m: Model, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box.fill(), |mut v| {
+        match m.page {
+            .Blank => {}
+            .Home => { if m.stages.len() > 0 { home(m, mut v) } }
+            .Lab => lab(m, mut v)
+            .Exhibit(i) => { if m.stages.len() > 0 { exhibit(m, mut v, i) } }
+            .Writing => writing(m, mut v)
+        }
+    })
+}

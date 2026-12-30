@@ -1,0 +1,92 @@
+/// One running piece: it keeps the piece's clock and turns what it writes into strokes or pixels.
+namespace app
+
+priv const LINE_BYTES: u64 = 1048576
+priv const SETTLE_DT: f64 = 1.0 / 60.0
+/// How many frames a still advances per tick: lines are cheap, pixels are not.
+priv const LINES_PER_TICK: u64 = 24
+priv const PIXELS_PER_TICK: u64 = 2
+
+/// A curve through three points, or a straight line when `straight`.
+@derive(Copy)
+pub struct Stroke {
+    pub from: ui.canvas.Pt
+    pub bend: ui.canvas.Pt
+    pub to: ui.canvas.Pt
+    pub straight: bool
+    pub width: f32
+    pub ink: ui.Color
+}
+
+pub struct Stage {
+    priv piece: loveluck.Piece
+    priv time: f64
+    pub width: f64
+    pub height: f64
+    /// The pixel grid, for a piece that paints pixels.
+    pub grid: Option<loveluck.Size>
+    pub bytes: Vec<u8>
+    /// Bytes of `bytes` in the newest picture, until someone collects it.
+    pub fresh: u64
+    pub strokes: Vec<Stroke>
+    /// Frames still to run before the picture is worth stopping on.
+    pub left: u64
+}
+
+pub fn Stage.open(slug: str, width: f64, height: f64, density: f64, settle: u64) -> Option<Stage> {
+    let .Some(piece) = loveluck.Piece.open(slug, width, height, density) else { return .None }
+    let grid = piece.raster()
+    let size = match grid { .Some(g) => g.count() * 4, .None => LINE_BYTES }
+    .Some(Stage {
+        piece: move piece, time: 0.0, width, height, grid,
+        bytes: [0u8 for _ in 0..size], fresh: 0, strokes: [], left: settle,
+    })
+}
+
+priv fn word(b: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(b, at * 4)) }
+
+/// Reads the polylines described in `blood/scene.blood`, two segments to a curve.
+priv fn Stage.read_strokes(mut s: Stage, bytes: u64) {
+    s.strokes.clear()
+    let words = bytes / 4
+    let at: u64 = 0
+    while at + loveluck.HEADER_WORDS <= words {
+        let ink = ui.Color.srgb(word(s.bytes, at).to_u8(), word(s.bytes, at + 1).to_u8(), word(s.bytes, at + 2).to_u8(), word(s.bytes, at + 3))
+        let width = word(s.bytes, at + 4)
+        let count = word(s.bytes, at + 5).to_u64()
+        let first = at + loveluck.HEADER_WORDS
+        let i: u64 = 0
+        while i + 1 < count {
+            let a = ui.canvas.Pt { x: word(s.bytes, first + 2 * i), y: word(s.bytes, first + 2 * i + 1) }
+            let m = ui.canvas.Pt { x: word(s.bytes, first + 2 * i + 2), y: word(s.bytes, first + 2 * i + 3) }
+            if i + 2 >= count {
+                s.strokes.push(Stroke { from: a, bend: a, to: m, straight: true, width, ink })
+                break
+            }
+            let b = ui.canvas.Pt { x: word(s.bytes, first + 2 * i + 4), y: word(s.bytes, first + 2 * i + 5) }
+            // The control point that makes the curve pass through the middle one.
+            let bend = ui.canvas.Pt { x: 2.0 * m.x - (a.x + b.x) * 0.5, y: 2.0 * m.y - (a.y + b.y) * 0.5 }
+            s.strokes.push(Stroke { from: a, bend, to: b, straight: false, width, ink })
+            i += 2
+        }
+        at = first + 2 * count
+    }
+}
+
+/// Advances the piece by `dt` seconds.
+pub fn Stage.step(mut s: Stage, dt: f64, input: loveluck.Input) {
+    s.time += dt
+    let (next, n) = (move s.piece).frame(s.time, dt, input, mut s.bytes)
+    s.piece = move next
+    if n == 0 { return }
+    if s.grid is .Some(_) { s.fresh = n } else { s.read_strokes(n) }
+}
+
+/// Runs part of the way to a picture worth stopping on.
+pub fn Stage.settle(mut s: Stage) {
+    let batch = if s.grid is .Some(_) { PIXELS_PER_TICK } else { LINES_PER_TICK }
+    for _ in 0..std.num.min(batch, s.left) {
+        s.step(SETTLE_DT, loveluck.Input {})
+        s.left -= 1
+    }
+}

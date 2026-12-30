@@ -1,0 +1,237 @@
+/// What the site is showing, and how it changes.
+namespace app
+
+/// A tick after a pause must not produce one giant step.
+priv const MAX_DT: f64 = 0.05
+priv const POINTER_STALE_S: f64 = 8.0
+/// Travel, in sixteenths of a point, that turns a press into a scroll.
+priv const SLOP: i32 = 128
+priv const FLING_DECAY: f64 = 3.2
+priv const FLING_STOP: f64 = 12.0
+pub const CARD_MIN: f64 = 300.0
+pub const CARD_GAP: f64 = 24.0
+pub const GALLERY_MAX: f64 = 1120.0
+pub const COLUMN_MAX: f64 = 690.0
+pub const TEXT_SIZE: f64 = 14.0
+
+@derive(Copy, Eq, Show)
+pub enum Page { Blank, Home, Lab, Exhibit(u64), Writing }
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    /// Follow a link of the page's text.
+    Follow(u64)
+    Go(Place)
+    Hover(u64)
+    Unhover(u64)
+    Grab(bool)
+    Pause
+}
+
+@derive(Copy, Eq, Show)
+pub enum Place { Front, Gallery, Essays, Show(u64) }
+
+/// A finger or button held on a page that scrolls.
+@derive(Copy)
+pub struct Grip { pub from: i32, pub last: i32, pub moved: bool, pub at: f64 }
+
+pub struct Model {
+    pub width: f64
+    pub height: f64
+    pub density: f64
+    /// Width of one character as a fraction of the text size, measured by the browser.
+    pub cell: f64 = 0.6
+    pub still: bool
+    pub page: Page = Page.Blank
+    pub catalog: Vec<loveluck.Entry>
+    pub stages: Vec<Stage> = []
+    pub prose: Prose
+    pub rows: Vec<Row> = []
+    pub playing: bool = true
+    pub hovered: Option<u64> = .None
+    /// Where the visitor asked to go, until the browser collects it.
+    pub leaving: str = ""
+    pub input: loveluck.Input = loveluck.Input {}
+    pub pressed: bool = false
+    pub pointer_at: f64 = -1e9
+    pub now: f64 = -1.0
+    pub grip: Option<Grip> = .None
+    /// Points per second the page is still gliding at.
+    pub fling: f64 = 0.0
+}
+
+pub fn Model.new(width: f64, height: f64, still: bool) -> Model {
+    Model { width, height, density: 1.0, still, catalog: loveluck.catalog(), prose: Prose.empty(), playing: !still }
+}
+
+pub fn Model.narrow(m: Model) -> bool { m.width < 760.0 }
+
+pub fn Model.scrolls(m: Model) -> bool { m.page == Page.Lab || m.page == Page.Writing }
+
+/// Columns in the lab, and the width of one card.
+pub fn Model.gallery(m: Model) -> (u64, f64) {
+    let room = std.f64.max(120.0, std.f64.min(GALLERY_MAX, m.width - 48.0))
+    let n = std.num.max(1u64, ((room + CARD_GAP) / (CARD_MIN + CARD_GAP)).to_u64())
+    (n, std.f64.floor((room - CARD_GAP * (n - 1).to_f64()) / n.to_f64()))
+}
+
+/// The room a piece has on its own page; on a phone the words go underneath it.
+pub fn Model.stage_height(m: Model) -> f64 {
+    if m.page is .Exhibit(_) && m.narrow() { std.f64.max(120.0, m.height - 230.0) } else { m.height }
+}
+
+pub fn Model.column(m: Model) -> f64 {
+    let most = if m.page == Page.Home { 500.0 } else { COLUMN_MAX }
+    std.f64.max(120.0, std.f64.min(most, m.width - 48.0))
+}
+
+/// Opens what `page` needs at the current size.
+pub fn Model.lay_out(mut m: Model) {
+    m.stages.clear()
+    m.rows = m.prose.wrap((m.column() / (m.cell * TEXT_SIZE)).to_u64())
+    match m.page {
+        .Home => m.open_stage("clover", m.width, m.height, 520)
+        .Exhibit(i) => {
+            let slug = m.catalog[i].slug.clone()
+            let settle = m.catalog[i].settle
+            m.open_stage(slug, m.width, m.stage_height(), settle)
+        }
+        .Lab => {
+            let (_, card) = m.gallery()
+            for i in 0..m.catalog.len() {
+                let slug = m.catalog[i].slug.clone()
+                let settle = m.catalog[i].settle
+                m.open_stage(slug, card, std.f64.floor(card * 0.75), settle)
+            }
+        }
+        .Writing | .Blank => {}
+    }
+}
+
+priv fn Model.open_stage(mut m: Model, slug: str, width: f64, height: f64, settle: u64) {
+    if Stage.open(slug, width, height, m.density, settle) is .Some(stage) { m.stages.push(move stage) }
+}
+
+/// Shows the page called `name`: `home`, `lab`, `lab/<slug>`, or anything else for plain writing.
+pub fn Model.show(mut m: Model, name: str, prose: str) {
+    m.prose = Prose.parse(prose)
+    m.page = match name {
+        "home" => Page.Home,
+        "lab" => Page.Lab,
+        _ => Page.Writing,
+    }
+    for i in 0..m.catalog.len() {
+        if name == "lab/${m.catalog[i].slug}" { m.page = Page.Exhibit(i) }
+    }
+    m.lay_out()
+}
+
+/// Phones resize the window as their toolbars slide; only a real change is worth a restart.
+pub fn Model.resize(mut m: Model, width: f64, height: f64) {
+    let small = width == m.width && std.f64.abs(height - m.height) < 120.0 && m.stages.len() > 0
+    m.width = width
+    m.height = height
+    if !small { m.lay_out() }
+}
+
+/// Where the pointer is, in points.
+pub fn Model.point(mut m: Model, x: f64, y: f64) {
+    let nx = x / m.width * 2.0 - 1.0
+    let ny = y / m.stage_height() * 2.0 - 1.0
+    if m.input.held {
+        m.input.dx += nx - m.input.x
+        m.input.dy += ny - m.input.y
+    }
+    m.input.x = nx
+    m.input.y = ny
+    m.pointer_at = if x < 0.0 && y < 0.0 { -1e9 } else { m.now }
+}
+
+pub fn Model.tick(mut m: Model, now: f64) {
+    let dt = if m.now < 0.0 { 0.0 } else { std.f64.clamp(now - m.now, 0.0, MAX_DT) }
+    m.now = now
+    m.fling *= std.f64.exp(-FLING_DECAY * dt)
+    if std.f64.abs(m.fling) < FLING_STOP { m.fling = 0.0 }
+    if m.page == Page.Lab {
+        for i in 0..m.stages.len() {
+            if m.stages[i].left > 0 {
+                m.stages[i].settle()
+                return
+            }
+        }
+        if m.hovered is .Some(i) && !m.still && i < m.stages.len() { m.stages[i].step(dt, loveluck.Input {}) }
+        return
+    }
+    if m.stages.len() == 0 { return }
+    if m.playing {
+        let input = loveluck.Input {
+            present: now - m.pointer_at < POINTER_STALE_S
+            held: m.input.held || m.pressed
+            ..m.input
+        }
+        m.stages[0].step(dt, input)
+        m.pressed = false
+        m.input.dx = 0.0
+        m.input.dy = 0.0
+    } else if m.still && m.stages[0].left > 0 {
+        m.stages[0].settle()
+    }
+}
+
+/// Whether the next frame will look different.
+pub fn Model.moving(m: Model) -> bool {
+    if m.fling != 0.0 { return true }
+    if m.stages.len() == 0 { return false }
+    if m.page == Page.Lab {
+        for s in m.stages { if s.left > 0 { return true } }
+        return !m.still && m.hovered is .Some(_)
+    }
+    m.playing || (m.still && m.stages[0].left > 0)
+}
+
+pub fn place_path(m: Model, p: Place) -> str {
+    match p {
+        .Front => "/",
+        .Gallery => "/lab/",
+        .Essays => "/opinions/",
+        .Show(i) => "/lab/${m.catalog[i].slug}/",
+    }
+}
+
+pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Follow(i) => { if i < m.prose.links.len() { m.leaving = m.prose.links[i].clone() } }
+        .Go(p) => m.leaving = place_path(m, p)
+        .Hover(i) => m.hovered = .Some(i)
+        .Unhover(i) => { if m.hovered == .Some(i) { m.hovered = .None } }
+        .Grab(held) => {
+            m.input.held = held
+            if held { m.pressed = true }
+        }
+        .Pause => {
+            m.playing = !m.playing
+            // Once played, a still no longer has a picture to settle on.
+            if m.playing { m.still = false }
+        }
+    }
+    cmds
+}
+
+/// Turns a press and drag into scrolling. Returns the points to scroll by, in sixteenths.
+pub fn Model.drag_page(mut m: Model, kind: u32, y: i32, now: f64) -> i32 {
+    if !m.scrolls() { return 0i32 }
+    if kind == ui.engine.EV_DOWN {
+        m.fling = 0.0
+        m.grip = .Some(Grip { from: y, last: y, moved: false, at: now })
+        return 0i32
+    }
+    let .Some(g) = m.grip else { return 0i32 }
+    if kind != ui.engine.EV_MOVE { return 0i32 }
+    let moved = g.moved || (y - g.from).abs() > SLOP
+    if !moved { return 0i32 }
+    let by = y - g.last
+    let dt = std.f64.max(0.004, now - g.at)
+    m.fling = m.fling * 0.4 + by.to_f64() / 16.0 / dt * 0.6
+    m.grip = .Some(Grip { from: g.from, last: y, moved, at: now })
+    by
+}

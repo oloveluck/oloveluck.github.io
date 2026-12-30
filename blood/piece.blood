@@ -1,4 +1,4 @@
-/// The module's C ABI. State lives behind an opaque handle; a stale or zero handle is a no-op.
+/// Every piece behind one type, so the app can run any of them the same way.
 namespace loveluck
 
 pub enum Piece {
@@ -59,54 +59,4 @@ pub fn Piece.frame(move p: Piece, t: f64, dt: f64, input: Input, mut out: [u8]) 
         .Mobius(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Mobius(move x), n) }
         .Newton(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Newton(move x), n) }
     }
-}
-
-/// Opens the piece named by `name`, or returns 0 if there is none.
-@export("site_open")
-pub fn site_open(name: [u8], width: f64, height: f64, density: f64) -> u64 {
-    let slug = std.text.from_utf8_lossy(name)
-    let .Some(piece) = Piece.open(slug, width, height, density) else { return 0u64 }
-    std.hot.box_new<Piece>(move piece)
-}
-
-@export("site_close")
-pub fn site_close(handle: u64) -> u32 {
-    if std.hot.try_box_drop<Piece>(handle) { 1u32 } else { 0u32 }
-}
-
-/// A pixel piece's grid as `width << 32 | height`, or 0 for a piece that draws lines.
-@export("site_raster")
-pub fn site_raster(handle: u64) -> u64 {
-    let .Some(piece) = std.hot.try_box_take<Piece>(handle) else { return 0u64 }
-    let packed = match piece.raster() {
-        .Some(size) => (size.w << 32) | size.h,
-        .None => 0u64,
-    }
-    let _ = std.hot.try_box_put<Piece>(handle, move piece)
-    packed
-}
-
-/// Advances to `t` seconds and writes the frame to `out`: pixels, or lines as described in
-/// `scene.blood`. Returns the bytes written; 0 means the picture has not changed.
-/// `flags`: 1 when a button is held, 2 when the pointer is over the canvas.
-@export("site_frame")
-pub fn site_frame(handle: u64, t: f64, dt: f64, x: f64, y: f64, dx: f64, dy: f64, flags: u32, mut out: [u8]) -> u32 {
-    let .Some(piece) = std.hot.try_box_take<Piece>(handle) else { return 0u32 }
-    let input = Input { x, y, dx, dy, held: (flags & 1u32) != 0u32, present: (flags & 2u32) != 0u32 }
-    let (next, n) = (move piece).frame(t, dt, input, mut out)
-    let _ = std.hot.try_box_put<Piece>(handle, move next)
-    n.to_u32()
-}
-
-/// The build's entry point: it reaches every export so none is dropped.
-@export("site_root")
-pub fn root(flag: u32) -> u32 {
-    if flag == 1u32 {
-        let scratch: [u8; 64] = [0u8; 64]
-        let h = site_open(b"clover", 16.0, 16.0, 1.0)
-        let _ = site_raster(h)
-        let _ = site_frame(h, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0u32, mut scratch)
-        let _ = site_close(h)
-    }
-    28u32
 }
