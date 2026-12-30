@@ -1,6 +1,6 @@
 # Owen Loveluck
 
-> Software engineer at Penelope. Works on healthcare software with FHIR, CQL and clinical terminology, writes functional programs, and sometimes climbs mountains. This file is the plain-text version of https://oloveluck.github.io.
+> Software engineer at Penelope. Cares most right now about agentic development: agents that build DSLs for themselves, and classical computer science and formal methods applied to new AI tooling. Background in healthcare software (FHIR, CQL, clinical terminology) and functional programming. Sometimes climbs mountains. This file is the plain-text version of https://oloveluck.github.io.
 
 ## Contact
 - Email: oloveluck@gmail.com
@@ -8,7 +8,12 @@
 - GitHub: [oloveluck](https://github.com/oloveluck)
 - LinkedIn: [oloveluck](https://linkedin.com/in/oloveluck)
 
-## Focus
+## Current interests
+- Agentic development
+- Using agents to build domain-specific languages for themselves
+- Applying classical computer science fundamentals and formal methods to new AI tooling
+
+## Experience
 - FHIR: healthcare data and interoperability
 - CQL (Clinical Quality Language): developed a CQL engine, and works on CQL compilers
 - Domain-specific languages in healthcare
