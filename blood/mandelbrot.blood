@@ -282,8 +282,8 @@ priv fn Mandelbrot.edge_near(m: Mandelbrot, view: View, spot: Cx) -> Cx {
         for k in 0..count {
             let turn = Cx.unit(std.f64.TAU * k.to_f64() / count.to_f64()).scale(r * unit)
             let p = spot.add(turn)
-            let ([e, _], _) = mandelbrot_pair([p.re, p.re], [p.im, p.im], limit, unit)
-            if e.out && e.away < 1.2 { return p }
+            let (ends, _) = mandelbrot_pair([p.re, p.re], [p.im, p.im], limit, unit)
+            if ends[0].out && ends[0].away < 1.2 { return p }
         }
         ring += 1 + ring / 6
     }
