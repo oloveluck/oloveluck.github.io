@@ -54,7 +54,7 @@ jobs:
             pkg/ui/linux
 
       - name: Resolve packages
-        run: blood --version && (blood pkg fetch || (blood pkg lock; echo LOCK-BEGIN; cat package.lock; echo LOCK-END))
+        run: blood --version && blood pkg fetch
 
       - name: Check
         run: blood check --all-errors

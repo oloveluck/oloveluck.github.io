@@ -62,7 +62,7 @@ pub fn Prose.parse(source: str) -> Prose {
     let depth: u64 = 0
     let quotes: u64 = 0
     let marker = ""
-    md.parse_events(source, .Gfm, { (batch: md.Batch, mut inl: md.Inlines) =>
+    md.parse_events(source, .Gfm, { (batch: md.Batch, mut inl: md.Inlines) -> () =>
         for i in 0..batch.events.len() {
             let indent = depth * 3
             match batch.events[i] {
