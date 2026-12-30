@@ -192,7 +192,7 @@ priv fn inside(x: simd<f32, 4>, y: simd<f32, 4>, step: simd<f32, 4>, glow: simd<
     let radius = one
     let ink = Rgb4.splat(FAMILY[3])
     for i in 0..3u64 {
-        let (cx, cy) = match i {
+        let (cx, cy): (f64, f64) = match i {
             0 => (0.0, REACH),
             1 => (-0.464_101_615_137_754_6, -0.267_949_192_431_122_7),
             _ => (0.464_101_615_137_754_6, -0.267_949_192_431_122_7),
