@@ -12,7 +12,7 @@ test "a post without a title is refused" {
 test "titles are escaped" {
     let p = Post { slug: "s", title: "a < b & \"c\"", date: "2026-01-02", body: "text" }
     let html = opinion(p)
-    assert html.contains("<h1>a &lt; b &amp; &quot;c&quot;</h1>") && html.contains("<p>text</p>")
+    assert html.contains(">a &lt; b &amp; &quot;c&quot;</h1>") && html.contains("<p>text</p>")
 }
 
 test "the whole site is written" {

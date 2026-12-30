@@ -4,13 +4,13 @@
 
 ## Contact
 - Email: oloveluck@gmail.com
-- Location: Seattle, WA
+- Location: New York City, sometimes London or Boston
 - GitHub: [oloveluck](https://github.com/oloveluck)
 - LinkedIn: [oloveluck](https://linkedin.com/in/oloveluck)
 
 ## Work
 - [Penelope](https://penelope.health) (current) - US payer medical policy as structured data
-- 1upHealth (2021, and again from 2023) - Healthcare interoperability
+- 1upHealth (2021, and again from 2023 to October 2026) - Healthcare interoperability
 - Meta (2021) - WhatsApp
 - UpToDate / Wolters Kluwer (2020) - Clinical decision support
 
