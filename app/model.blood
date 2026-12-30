@@ -12,7 +12,6 @@ pub const CARD_MIN: f64 = 300.0
 pub const CARD_GAP: f64 = 24.0
 pub const GALLERY_MAX: f64 = 1120.0
 pub const COLUMN_MAX: f64 = 690.0
-pub const TEXT_SIZE: f64 = 14.0
 
 @derive(Copy, Eq, Show)
 pub enum Page { Blank, Home, Lab, Exhibit(u64), Writing }

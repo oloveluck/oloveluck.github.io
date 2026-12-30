@@ -18,6 +18,39 @@ env:
   BLOOD_SHA256: "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"
 
 jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Blood
+        run: |
+          set -euo pipefail
+          name="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$name" \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$name"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/$name" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - name: Resolve packages
+        run: blood --version && blood pkg fetch
+
+      - name: Check
+        run: blood check --all-errors
+
+      - name: Install clang and wasm-ld
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang lld
+
+      - name: Test
+        run: blood test
+
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -51,16 +84,10 @@ jobs:
       - name: Resolve packages
         run: blood --version && blood pkg fetch
 
-      - name: Check
-        run: blood check --all-errors
-
       - name: Install clang and wasm-ld
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends clang lld
-
-      - name: Test
-        run: blood test
 
       - name: Build
         run: BLOOD_SOURCE="$PWD/.blood-source" ./build.sh && ls -lR dist

@@ -79,7 +79,10 @@ priv fn stage(m: Model, mut v: ui.View<Msg>, at: u64) {
 /// The stage of a page, which can be grabbed.
 priv fn grabbable(m: Model, mut v: ui.View<Msg>) {
     let clip = v.style(ui.Style { clip_children: true })
-    v.stack("stage", ui.Box { w: .Fill, h: pt(m.stage_height()), style: clip }, |mut v| { stage(m, mut v, 0) })
+    v.stack("stage", ui.Box { w: .Fill, h: pt(m.stage_height()), style: clip }, |mut v| {
+        v.describe_label("Animation")
+        stage(m, mut v, 0)
+    })
     v.on_drag(|ev| match ev.kind {
         .Start => Option.Some(Msg.Grab(true)),
         .End | .Cancel => Option.Some(Msg.Grab(false)),
@@ -91,6 +94,11 @@ priv fn row_height(r: Row) -> f64 {
     if r.shape == Shape.Rule { return 1.0 }
     if r.runs.len() > 0 && r.runs[0].tone == Tone.Title { return 32.0 }
     LINE_PT
+}
+
+/// Side padding that centers `width` points of content; a `scroll` always starts at its edge.
+priv fn margins(m: Model, width: f64) -> ui.Insets {
+    ui.Insets.xy(std.f64.max(24.0, std.f64.floor((m.width - width) / 2.0)).to_f32(), 48.0)
 }
 
 /// The page's text, one row of runs per line.
@@ -109,12 +117,13 @@ priv fn prose(m: Model, mut v: ui.View<Msg>, justify: ui.Justify) {
         v.row("row$i", ui.Box { w: .Fill, h: pt(h + r.gap), pad, justify }, |mut v| {
             for k in 0..r.runs.len() {
                 let run = r.runs[k]
-                let w = pt(chars(m, run.text, TEXT_SIZE))
+                let size = if m.page == Page.Home { TEXT_SIZE } else { tone_size(run.tone) }
+                let w = pt(chars(m, run.text, size))
                 if run.link is .Some(target) {
-                    let st = link_ink(mut v, if m.page == Page.Home { BRIGHT } else { COOL }, TEXT_SIZE)
+                    let st = link_ink(mut v, if m.page == Page.Home { BRIGHT } else { COOL }, size)
                     v.button_box("run$k", run.text, w, pt(h), st, Msg.Follow(target))
                 } else {
-                    let st = ink(mut v, tone_color(run.tone), TEXT_SIZE)
+                    let st = ink(mut v, tone_color(run.tone), size)
                     v.text_box("run$k", run.text, w, pt(h), st)
                 }
             }
@@ -130,7 +139,7 @@ priv fn home(m: Model, mut v: ui.View<Msg>) {
 }
 
 priv fn writing(m: Model, mut v: ui.View<Msg>) {
-    v.scroll("page", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(24.0, 48.0) }, |mut v| {
+    v.scroll("page", ui.Box { w: .Fill, h: .Fill, pad: margins(m, m.column()) }, |mut v| {
         v.col("column", ui.Box { w: pt(m.column()), h: .Hug }, |mut v| { prose(m, mut v, .Start) })
     })
 }
@@ -160,7 +169,7 @@ priv fn lab(m: Model, mut v: ui.View<Msg>) {
     let (cols, width) = m.gallery()
     let full = width * cols.to_f64() + CARD_GAP * (cols - 1).to_f64()
     let n = m.stages.len()
-    v.scroll("page", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(24.0, 48.0) }, |mut v| {
+    v.scroll("page", ui.Box { w: .Fill, h: .Fill, pad: margins(m, full) }, |mut v| {
         v.col("column", ui.Box { w: pt(full), h: .Hug, gap: CARD_GAP.to_f32() }, |mut v| {
             link(m, mut v, "back", "← owen loveluck", QUIET, TEXT_SIZE, Msg.Go(Place.Front))
             let st = ink(mut v, BRIGHT, 16.0)

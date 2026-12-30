@@ -2,6 +2,9 @@
 /// them into lines of a given width, and only that runs again when the window changes.
 namespace app
 
+pub const TEXT_SIZE: f64 = 14.0
+priv const TITLE_SIZE: f64 = 20.0
+
 @derive(Copy, Eq, Show)
 pub enum Tone { Body, Strong, Code, Quiet, Title, Heading }
 
@@ -18,6 +21,8 @@ pub struct Chunk { pub shape: Shape, pub runs: Vec<Run>, pub indent: u64, pub ma
 pub struct Prose { pub chunks: Vec<Chunk>, pub links: Vec<str> }
 
 pub struct Row { pub shape: Shape, pub runs: Vec<Run>, pub indent: u64, pub gap: f64 }
+
+pub fn tone_size(t: Tone) -> f64 { if t == Tone.Title { TITLE_SIZE } else { TEXT_SIZE } }
 
 pub fn Prose.empty() -> Prose { Prose { chunks: [], links: [] } }
 
@@ -129,7 +134,9 @@ pub fn Prose.wrap(p: Prose, cols: u64) -> Vec<Row> {
             rows.push(Row { shape: c.shape, runs: c.runs.clone(), indent: c.indent, gap: c.gap })
             continue
         }
-        let room = std.num.max(8u64, std.u64.saturating_sub(cols, c.indent))
+        // `cols` counts characters of ordinary text; a title's are wider.
+        let fit = if c.runs.len() > 0 { (cols.to_f64() * TEXT_SIZE / tone_size(c.runs[0].tone)).to_u64() } else { cols }
+        let room = std.num.max(8u64, std.u64.saturating_sub(fit, c.indent))
         // A word is what lies between spaces, and may change style partway through.
         let word: Vec<Run> = []
         let line: Vec<Run> = []
