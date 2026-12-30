@@ -67,7 +67,7 @@ pub fn Dragon.frame(mut d: Dragon, t: f64, dt: f64, input: Input, mut out: [u8])
     let (done, part, curl) = d.pose(t)
     let goal = if input.present && done == d.folds { std.f64.clamp(0.5 + 0.62 * input.x, 0.0, 1.0) } else { curl }
     d.curl += (goal - d.curl) * chase(if input.present { 3.0 } else { 6.0 }, dt)
-    let open = RIGHT_ANGLE * (0.1 + 0.9 * d.curl)
+    let open = RIGHT_ANGLE * (0.22 + 0.78 * d.curl)
     let turns: Vec<f64> = []
     // Each half-turn swings the whole curve, so turn the other way to hold it steady.
     let heading = 0.35 + 0.035 * t
@@ -92,7 +92,7 @@ pub fn Dragon.frame(mut d: Dragon, t: f64, dt: f64, input: Input, mut out: [u8])
     let mid = low.add(high).scale(0.5)
     d.scene.clear()
     let legs = d.corners.len() - 1
-    let width = std.f64.clamp(scale * 0.22, 0.9, 2.2)
+    let width = std.f64.clamp(scale * 0.22, 1.5, 2.2)
     let start: u64 = 0
     // Each stroke runs from the middle of one leg to the middle of another, rounding the corners.
     while start < legs {

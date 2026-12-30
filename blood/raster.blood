@@ -128,3 +128,17 @@ pub fn hue(c: f64, s: f64) -> Rgb {
         b: 134.0 + 40.0 * (c * -0.490_261 + s * 0.871_576),
     }
 }
+
+/// Notices when frames keep coming late, and from then on has a moving picture drawn in
+/// alternate rows. A picture at rest is always drawn whole.
+@derive(Copy)
+pub struct Pace { priv late: u64 = 0, priv odd: u64 = 0, priv part: bool = false }
+
+pub fn Pace.next(mut p: Pace, dt: f64, moving: bool) {
+    if dt > 0.021 { p.late += 1 }
+    p.odd = 1 - p.odd
+    p.part = moving && p.late > 12
+}
+
+@inline
+pub fn Pace.skips(p: Pace, row: u64) -> bool { p.part && row % 2 == p.odd }

@@ -14,7 +14,7 @@ priv const MOST_BUDGET: f64 = 6.0e6
 /// Pictures the browser keeps for us.
 priv const PICTURES: u32 = 6
 /// Doublings per second.
-priv const DIVE: f64 = 0.42
+priv const DIVE: f64 = 0.58
 /// Seconds at the whole set before a dive, and at the bottom after it.
 priv const REST: f64 = 2.5
 priv const DISSOLVE: f64 = 1.6

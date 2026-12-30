@@ -6,6 +6,8 @@ priv const NEWTON_LIMIT: u64 = 32
 priv const MIN_DEGREE: f64 = 2.0
 priv const STAGES: f64 = 4.0
 priv const STAGE_SECONDS: f64 = 8.0
+/// Squared distance from a root that counts as arrived. Any closer and `f32` rounding shows.
+priv const CLOSE: f64 = 1e-5
 priv const NEWTON_SAMPLES: u64 = 8
 
 pub struct Newton {
@@ -17,13 +19,14 @@ pub struct Newton {
     priv pixels: Vec<u32>
     /// Samples taken of each pixel since anything moved.
     priv taken: u64
+    priv pace: Pace
 }
 
 pub fn Newton.new(width: f64, height: f64, density: f64) -> Newton {
     let size = Size.fit(width, height, density, 340000.0).blocks()
     Newton {
         size, c: Cx { re: 1.0, im: 0.0 }, angle: 0.0, height: 0.0,
-        pixels: Vec.filled(size.count(), DARK.pack()), taken: 0,
+        pixels: Vec.filled(size.count(), DARK.pack()), taken: 0, pace: Pace {},
     }
 }
 
@@ -55,6 +58,7 @@ pub fn Newton.frame(mut a: Newton, t: f64, dt: f64, input: Input, mut out: [u8])
     } else if a.taken >= NEWTON_SAMPLES {
         return 0
     }
+    a.pace.next(dt, a.taken == 0)
     let unit = 2.6 / std.num.min(a.size.w, a.size.h).to_f64()
     let off = jitter(a.taken)
     let left = 0.5 - 0.5 * a.size.w.to_f64() + off.re
@@ -62,6 +66,7 @@ pub fn Newton.frame(mut a: Newton, t: f64, dt: f64, input: Input, mut out: [u8])
     let across = std.simd.f32x4.from_array([0.0, unit.to_f32(), (2.0 * unit).to_f32(), (3.0 * unit).to_f32()])
     for quad in 0..n / 4 {
         let i = quad * 4
+        if a.pace.skips(i / a.size.w) { continue }
         let zr = std.simd.f32x4.splat(((left + (i % a.size.w).to_f64()) * unit).to_f32()) + across
         let zi = std.simd.f32x4.splat(((top - (i / a.size.w).to_f64()) * unit).to_f32())
         let colors = basins(zr, zi, a.c, degree, u)
@@ -87,7 +92,7 @@ priv fn basins(zr0: simd<f32, 4>, zi0: simd<f32, 4>, c: Cx, degree: u64, u: f64)
     let high = std.simd.f32x4.splat(u.to_f32())
     let low_slope = std.simd.f32x4.splat(((1.0 - u) * degree.to_f64()).to_f32())
     let high_slope = std.simd.f32x4.splat((u * (degree.to_f64() + 1.0)).to_f32())
-    let close = std.simd.f32x4.splat(1e-8)
+    let close = std.simd.f32x4.splat(CLOSE.to_f32())
     let tiny = std.simd.f32x4.splat(1e-18)
     let far = std.simd.f32x4.splat(3e4)
     let steps = zero
@@ -128,7 +133,7 @@ priv fn basins(zr0: simd<f32, 4>, zi0: simd<f32, 4>, c: Cx, degree: u64, u: f64)
     for k in 0..4u64 {
         let p2 = misses[k].to_f64()
         // Convergence is quadratic, so how far past the threshold it landed is a fraction of a step.
-        let extra = if p2 < 1e-8 { quick_log2(quick_log2(std.f64.max(p2, 1e-30)) / -26.575_424_759_098_9) } else { 0.0 }
+        let extra = if p2 < CLOSE { quick_log2(quick_log2(std.f64.max(p2, 1e-30)) / -16.609_640_474_436_8) } else { 0.0 }
         colors[k] = basin_color(xs[k].to_f64(), ys[k].to_f64(), counts[k].to_f64() - extra)
     }
     colors

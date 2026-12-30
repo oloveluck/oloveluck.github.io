@@ -17,6 +17,7 @@ pub struct Julia {
     priv pixels: Vec<u32>
     /// Samples taken of each pixel since `c` last moved.
     priv taken: u64
+    priv pace: Pace
 }
 
 pub fn Julia.new(width: f64, height: f64, density: f64) -> Julia {
@@ -36,6 +37,7 @@ pub fn Julia.new(width: f64, height: f64, density: f64) -> Julia {
         ]),
         pixels: Vec.filled(size.count(), DARK.pack()),
         taken: 0,
+        pace: Pace {},
     }
 }
 
@@ -56,6 +58,7 @@ pub fn Julia.frame(mut j: Julia, _t: f64, dt: f64, input: Input, mut out: [u8]) 
     } else if j.taken >= MOST_SAMPLES {
         return 0
     }
+    j.pace.next(dt, j.taken == 0)
     let unit = 2.5 / std.num.min(j.size.w, j.size.h).to_f64()
     let off = jitter(j.taken)
     let left = -0.5 * j.size.w.to_f64() + 0.5 + off.re
@@ -64,6 +67,7 @@ pub fn Julia.frame(mut j: Julia, _t: f64, dt: f64, input: Input, mut out: [u8]) 
     // z and -z share an orbit, so the second half of the picture is the first, turned around.
     for quad in 0..n / 8 {
         let i = quad * 4
+        if j.pace.skips(i / j.size.w) { continue }
         let zr = std.simd.f32x4.splat(((left + (i % j.size.w).to_f64()) * unit).to_f32()) + across
         let zi = std.simd.f32x4.splat(((top - (i / j.size.w).to_f64()) * unit).to_f32())
         let colors = j.shade(zr, zi, unit)
