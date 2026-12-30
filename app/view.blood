@@ -149,7 +149,7 @@ priv fn card(m: Model, mut v: ui.View<Msg>, i: u64, width: f64) {
         v.text_box("title", m.catalog[i].title, .Fill, pt(LINE_PT), st)
     })
     v.on_click(Msg.Go(Place.Show(i)))
-    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), |e| match e.kind {
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), |move e| match e.kind {
         .Move => if lit { ui.Reply<Msg>.Pass } else { ui.Reply<Msg>.Send(Msg.Hover(i)) },
         .Leave => ui.Reply<Msg>.Send(Msg.Unhover(i)),
         _ => ui.Reply<Msg>.Pass,
