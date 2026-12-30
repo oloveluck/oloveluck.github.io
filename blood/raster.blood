@@ -142,3 +142,104 @@ pub fn Pace.next(mut p: Pace, dt: f64, moving: bool) {
 
 @inline
 pub fn Pace.skips(p: Pace, row: u64) -> bool { p.part && row % 2 == p.odd }
+
+/// Four colors at once, each channel from 0 to 255.
+@derive(Copy)
+pub struct Rgb4 { pub r: simd<f32, 4>, pub g: simd<f32, 4>, pub b: simd<f32, 4> }
+
+/// Adding this to a small number leaves its nearest integer in the low bits.
+priv const SHELF: f32 = 8388608.0
+priv const SHELF_BITS: u32 = 0x4b00_0000
+
+@inline(always)
+priv fn bits4(v: simd<f32, 4>) -> simd<u32, 4> {
+    let a = v.to_array()
+    std.simd.u32x4.from_array([a[0].to_bits(), a[1].to_bits(), a[2].to_bits(), a[3].to_bits()])
+}
+
+@inline(always)
+priv fn floats4(v: simd<u32, 4>) -> simd<f32, 4> {
+    let a = v.to_array()
+    std.simd.f32x4.from_array([std.f32.from_bits(a[0]), std.f32.from_bits(a[1]), std.f32.from_bits(a[2]), std.f32.from_bits(a[3])])
+}
+
+@inline(always)
+pub fn splat4(x: f64) -> simd<f32, 4> { std.simd.f32x4.splat(x.to_f32()) }
+
+/// `quick_log2` of four numbers.
+@inline(always)
+pub fn quick_log2_4(x: simd<f32, 4>) -> simd<f32, 4> {
+    let bits = bits4(x)
+    let one = splat4(1.0)
+    let m = floats4((bits & std.simd.u32x4.splat(0x007f_ffffu32)) | std.simd.u32x4.splat(0x3f80_0000u32))
+    let e = floats4((bits >> std.simd.u32x4.splat(23u32)) | std.simd.u32x4.splat(SHELF_BITS)) - splat4(8388608.0 + 127.0)
+    let t = (m - one) / (m + one)
+    let t2 = t * t
+    e + splat4(2.885_390_081_777_927) * t * (one + t2 * (splat4(0.333_333_333) + t2 * (splat4(0.2) + t2 * splat4(0.142_857_143))))
+}
+
+@inline(always)
+pub fn Rgb4.splat(c: Rgb) -> Rgb4 { Rgb4 { r: splat4(c.r), g: splat4(c.g), b: splat4(c.b) } }
+
+@inline(always)
+pub fn Rgb4.mix(a: Rgb4, b: Rgb4, f: simd<f32, 4>) -> Rgb4 {
+    Rgb4 { r: a.r + (b.r - a.r) * f, g: a.g + (b.g - a.g) * f, b: a.b + (b.b - a.b) * f }
+}
+
+@inline(always)
+pub fn Rgb4.select(m: simd<bool, 4>, t: Rgb4, f: Rgb4) -> Rgb4 {
+    Rgb4 {
+        r: std.simd.f32x4.select(m, t.r, f.r), g: std.simd.f32x4.select(m, t.g, f.g), b: std.simd.f32x4.select(m, t.b, f.b),
+    }
+}
+
+/// The four colors as pixels. Channels must already be from 0 to 255.
+@inline(always)
+pub fn Rgb4.pack(c: Rgb4) -> simd<u32, 4> {
+    let shelf = std.simd.f32x4.splat(SHELF)
+    let byte = std.simd.u32x4.splat(0xffu32)
+    std.simd.u32x4.splat(0xff00_0000u32)
+        | (bits4(c.r + shelf) & byte)
+        | ((bits4(c.g + shelf) & byte) << std.simd.u32x4.splat(8u32))
+        | ((bits4(c.b + shelf) & byte) << std.simd.u32x4.splat(16u32))
+}
+
+/// The colors at four places on the ramp, none of them negative.
+@inline(always)
+pub fn Palette.at4(p: Palette, u: simd<f32, 4>) -> Rgb4 {
+    let spot = bits4(std.simd.f32x4.min(u * splat4(SHADES.to_f64()), splat4((SHADES - 1).to_f64())) + std.simd.f32x4.splat(SHELF)).to_array()
+    let last = 0x3ffu32
+    let c = std.simd.u32x4.from_array([
+        p.colors[(spot[0] & last).to_u64()], p.colors[(spot[1] & last).to_u64()],
+        p.colors[(spot[2] & last).to_u64()], p.colors[(spot[3] & last).to_u64()],
+    ])
+    let byte = std.simd.u32x4.splat(0xffu32)
+    let high = std.simd.u32x4.splat(SHELF_BITS)
+    let shelf = std.simd.f32x4.splat(SHELF)
+    Rgb4 {
+        r: floats4((c & byte) | high) - shelf,
+        g: floats4(((c >> std.simd.u32x4.splat(8u32)) & byte) | high) - shelf,
+        b: floats4(((c >> std.simd.u32x4.splat(16u32)) & byte) | high) - shelf,
+    }
+}
+
+/// `lit` for four colors, whose slopes face `lean` further left and up than right and down.
+@inline(always)
+pub fn Rgb4.lit(c: Rgb4, lean: simd<f32, 4>, thread: simd<f32, 4>) -> Rgb4 {
+    let light = splat4(0.42) + std.simd.f32x4.max(splat4(0.0), lean * splat4(0.82 * 0.6 / 1.95) + splat4(0.82 * 1.1 / 1.95))
+    let most = splat4(255.0)
+    let base = Rgb4 {
+        r: std.simd.f32x4.min(most, c.r * light), g: std.simd.f32x4.min(most, c.g * light), b: std.simd.f32x4.min(most, c.b * light),
+    }
+    base.mix(Rgb4.splat(THREAD), thread)
+}
+
+/// `hue` for four unit vectors.
+@inline(always)
+pub fn hue4(c: simd<f32, 4>, s: simd<f32, 4>) -> Rgb4 {
+    Rgb4 {
+        r: splat4(124.0) + splat4(42.0) * c,
+        g: splat4(132.0) - splat4(26.0 * 0.504_846) * c - splat4(26.0 * 0.863_209) * s,
+        b: splat4(134.0) - splat4(40.0 * 0.490_261) * c + splat4(40.0 * 0.871_576) * s,
+    }
+}

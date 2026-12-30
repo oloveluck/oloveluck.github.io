@@ -56,7 +56,7 @@ pub struct Flame {
 }
 
 pub fn Flame.new(width: f64, height: f64, density: f64) -> Flame {
-    let size = Size.fit(width, height, density, 430000.0)
+    let size = Size.fit(width, height, density, 430000.0).blocks()
     Flame {
         size,
         crowd: Vec.filled(size.count() * 4, 0.0f32),
@@ -172,22 +172,30 @@ priv fn Flame.expose(mut f: Flame, mut out: [u8]) {
     let fade = std.simd.f32x4.splat(FADE.to_f32())
     // Three times how crowded a pixel is, next to the average one once the crowd is full.
     let gain = 3.0 * n.to_f64() * (1.0 - FADE) / HOPS.to_f64()
-    let blank = DARK.pack()
-    for i in 0..n {
-        let v = std.simd.f32x4.load_slice(f.crowd, i * 4)
-        let many = v.lane(3).to_f64()
-        if many < 0.02 {
-            put_pixel(mut out, i, blank)
+    let blank = std.simd.u32x4.splat(DARK.pack())
+    let least = splat4(0.02)
+    let shift = splat4(10.0)
+    let most = splat4(255.0)
+    for quad in 0..n / 4 {
+        let at = quad * 16
+        let v = [
+            std.simd.f32x4.load_slice(f.crowd, at), std.simd.f32x4.load_slice(f.crowd, at + 4),
+            std.simd.f32x4.load_slice(f.crowd, at + 8), std.simd.f32x4.load_slice(f.crowd, at + 12),
+        ]
+        let many = std.simd.f32x4.from_array([v[0].lane(3), v[1].lane(3), v[2].lane(3), v[3].lane(3)])
+        let seen = least <= many
+        if seen.bitmask() == 0u32 {
+            blank.store(mut out, at)
             continue
         }
-        (v * fade).store_slice(mut f.crowd, i * 4)
-        let tone = (quick_log2(1.0 + many * gain) * (TONES.to_f64() / 7.0)).to_u64()
-        let k = f.tones[std.num.min(TONES - 1, tone)]
-        let share = k / many
-        put_pixel(mut out, i, Rgb {
-            r: std.f64.min(255.0, 10.0 + v.lane(0).to_f64() * share),
-            g: std.f64.min(255.0, 10.0 + v.lane(1).to_f64() * share),
-            b: std.f64.min(255.0, 10.0 + v.lane(2).to_f64() * share),
-        }.pack())
+        let tone = (quick_log2_4(splat4(1.0) + many * splat4(gain)) * splat4(TONES.to_f64() / 7.0)).to_array()
+        let share: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        for k in 0..4u64 { share[k] = f.tones[std.num.min(TONES - 1, tone[k].to_u64())].to_f32() }
+        let part = std.simd.f32x4.select(seen, std.simd.f32x4.from_array(share) / std.simd.f32x4.max(many, least), splat4(0.0)).to_array()
+        for k in 0..4u64 {
+            (v[k] * fade).store_slice(mut f.crowd, at + k * 4)
+            let c = std.simd.f32x4.min(most, shift + v[k] * std.simd.f32x4.splat(part[k])).to_array()
+            put_pixel(mut out, quad * 4 + k, 0xff00_0000u32 | (c[2].to_u8().to_u32() << 16) | (c[1].to_u8().to_u32() << 8) | c[0].to_u8().to_u32())
+        }
     }
 }

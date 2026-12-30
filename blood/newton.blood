@@ -70,9 +70,15 @@ pub fn Newton.frame(mut a: Newton, t: f64, dt: f64, input: Input, mut out: [u8])
         let zr = std.simd.f32x4.splat(((left + (i % a.size.w).to_f64()) * unit).to_f32()) + across
         let zi = std.simd.f32x4.splat(((top - (i / a.size.w).to_f64()) * unit).to_f32())
         let colors = basins(zr, zi, a.c, degree, u)
+        if a.taken == 0 {
+            colors.store_slice(mut a.pixels, i)
+            colors.store(mut out, i * 4)
+            continue
+        }
+        let each = colors.to_array()
         for k in 0..4u64 {
             let p = i + k
-            a.pixels[p] = if a.taken == 0 { colors[k] } else { average(a.pixels[p], colors[k], a.taken.to_u32()) }
+            a.pixels[p] = average(a.pixels[p], each[k], a.taken.to_u32())
             put_pixel(mut out, p, a.pixels[p])
         }
     }
@@ -81,7 +87,7 @@ pub fn Newton.frame(mut a: Newton, t: f64, dt: f64, input: Input, mut out: [u8])
 }
 
 /// The colors of four starting points, by the root each one finds and how long it takes.
-priv fn basins(zr0: simd<f32, 4>, zi0: simd<f32, 4>, c: Cx, degree: u64, u: f64) -> [u32; 4] {
+priv fn basins(zr0: simd<f32, 4>, zi0: simd<f32, 4>, c: Cx, degree: u64, u: f64) -> simd<u32, 4> {
     let zr = zr0
     let zi = zi0
     let zero = std.simd.f32x4.splat(0.0)
@@ -94,7 +100,8 @@ priv fn basins(zr0: simd<f32, 4>, zi0: simd<f32, 4>, c: Cx, degree: u64, u: f64)
     let high_slope = std.simd.f32x4.splat((u * (degree.to_f64() + 1.0)).to_f32())
     let close = std.simd.f32x4.splat(CLOSE.to_f32())
     let tiny = std.simd.f32x4.splat(1e-18)
-    let far = std.simd.f32x4.splat(3e4)
+    // Near enough that the sixth power of it, times its slope, still fits an `f32`.
+    let far = std.simd.f32x4.splat(600.0)
     let steps = zero
     let miss = one
     for _ in 0..NEWTON_LIMIT {
@@ -115,31 +122,19 @@ priv fn basins(zr0: simd<f32, 4>, zi0: simd<f32, 4>, c: Cx, degree: u64, u: f64)
         if live.bitmask() == 0u32 { break }
         let dr = low_slope * lr + high_slope * mr
         let di = low_slope * li + high_slope * mi
-        // Scaled so that squaring a steep slope cannot overflow.
-        let k = one / std.simd.f32x4.max(std.simd.f32x4.max(dr.abs(), di.abs()), tiny)
-        let (er, ei) = (dr * k, di * k)
-        let d2 = std.simd.f32x4.max(er * er + ei * ei, tiny)
-        let (qr, qi) = (pr * k, pi * k)
-        let step_r = (qr * er + qi * ei) / d2
-        let step_i = (qi * er - qr * ei) / d2
+        let over = one / std.simd.f32x4.max(dr * dr + di * di, tiny)
+        let step_r = (pr * dr + pi * di) * over
+        let step_i = (pi * dr - pr * di) * over
         let to_r = std.simd.f32x4.max(zero - far, std.simd.f32x4.min(far, zr - step_r))
         let to_i = std.simd.f32x4.max(zero - far, std.simd.f32x4.min(far, zi - step_i))
         zr = std.simd.f32x4.select(live, to_r, zr)
         zi = std.simd.f32x4.select(live, to_i, zi)
         steps = steps + std.simd.f32x4.select(live, one, zero)
     }
-    let (xs, ys, counts, misses) = (zr.to_array(), zi.to_array(), steps.to_array(), miss.to_array())
-    let colors: [u32; 4] = [0u32, 0u32, 0u32, 0u32]
-    for k in 0..4u64 {
-        let p2 = misses[k].to_f64()
-        // Convergence is quadratic, so how far past the threshold it landed is a fraction of a step.
-        let extra = if p2 < CLOSE { quick_log2(quick_log2(std.f64.max(p2, 1e-30)) / -16.609_640_474_436_8) } else { 0.0 }
-        colors[k] = basin_color(xs[k].to_f64(), ys[k].to_f64(), counts[k].to_f64() - extra)
-    }
-    colors
-}
-
-priv fn basin_color(zr: f64, zi: f64, steps: f64) -> u32 {
-    let modulus = std.f64.max(1e-12, std.f64.sqrt(zr * zr + zi * zi))
-    DARK.mix(hue(zr / modulus, zi / modulus), std.f64.clamp(0.10 + steps / 14.0, 0.0, 0.92)).pack()
+    // Convergence is quadratic, so how far past the threshold it landed is a fraction of a step.
+    let past = quick_log2_4(std.simd.f32x4.max(miss, splat4(1e-30))) * splat4(-1.0 / 16.609_640_474_436_8)
+    let extra = std.simd.f32x4.select(miss < close, quick_log2_4(std.simd.f32x4.max(past, one)), zero)
+    let shorten = one / std.simd.f32x4.max(splat4(1e-12), (zr * zr + zi * zi).sqrt())
+    let glow = std.simd.f32x4.max(zero, std.simd.f32x4.min(splat4(0.92), splat4(0.10) + (steps - extra) * splat4(1.0 / 14.0)))
+    Rgb4.splat(DARK).mix(hue4(zr * shorten, zi * shorten), glow).pack()
 }
