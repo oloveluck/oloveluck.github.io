@@ -1,23 +1,100 @@
 /// The module's C ABI. State lives behind an opaque handle; a stale or zero handle is a no-op.
 namespace loveluck
 
+pub enum Piece {
+    Clover(Clover)
+    Epicycles(Epicycles)
+    Fern(Fern)
+    Hopf(Hopf)
+    Julia(Julia)
+    Knot(Knot)
+    Lorenz(Lorenz)
+    Mandelbrot(Mandelbrot)
+    Mobius(Mobius)
+    Newton(Newton)
+}
+
+/// The piece called `name` on a `width` by `height` canvas, if there is one.
+pub fn Piece.open(name: str, width: f64, height: f64, density: f64) -> Option<Piece> {
+    let w = std.f64.max(16.0, width)
+    let h = std.f64.max(16.0, height)
+    match name {
+        "clover" => .Some(Piece.Clover(Clover.new(w, h))),
+        "epicycles" => .Some(Piece.Epicycles(Epicycles.new(w, h))),
+        "fern" => .Some(Piece.Fern(Fern.new(w, h, density))),
+        "hopf" => .Some(Piece.Hopf(Hopf.new(w, h))),
+        "julia" => .Some(Piece.Julia(Julia.new(w, h, density))),
+        "knot" => .Some(Piece.Knot(Knot.new(w, h))),
+        "lorenz" => .Some(Piece.Lorenz(Lorenz.new(w, h))),
+        "mandelbrot" => .Some(Piece.Mandelbrot(Mandelbrot.new(w, h, density))),
+        "mobius" => .Some(Piece.Mobius(Mobius.new(w, h, density))),
+        "newton" => .Some(Piece.Newton(Newton.new(w, h, density))),
+        _ => .None,
+    }
+}
+
+/// The pixel grid of a piece that paints pixels; None for one that draws lines.
+pub fn Piece.raster(p: Piece) -> Option<Size> {
+    match p {
+        .Fern(x) => .Some(x.size),
+        .Julia(x) => .Some(x.size),
+        .Mandelbrot(x) => .Some(x.size),
+        .Mobius(x) => .Some(x.size),
+        .Newton(x) => .Some(x.size),
+        .Clover(_) | .Epicycles(_) | .Hopf(_) | .Knot(_) | .Lorenz(_) => .None,
+    }
+}
+
+/// Advances the piece to `t` and writes its frame to `out`. Returns the piece and the bytes written.
+pub fn Piece.frame(move p: Piece, t: f64, dt: f64, input: Input, mut out: [u8]) -> (Piece, u64) {
+    match move p {
+        .Clover(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Clover(move x), n) }
+        .Epicycles(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Epicycles(move x), n) }
+        .Fern(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Fern(move x), n) }
+        .Hopf(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Hopf(move x), n) }
+        .Julia(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Julia(move x), n) }
+        .Knot(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Knot(move x), n) }
+        .Lorenz(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Lorenz(move x), n) }
+        .Mandelbrot(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Mandelbrot(move x), n) }
+        .Mobius(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Mobius(move x), n) }
+        .Newton(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Newton(move x), n) }
+    }
+}
+
+/// Opens the piece named by `name`, or returns 0 if there is none.
 @export("site_open")
-pub fn site_open(width: f64, height: f64) -> u64 {
-    std.hot.box_new<Clover>(Clover.new(width, height))
+pub fn site_open(name: [u8], width: f64, height: f64, density: f64) -> u64 {
+    let slug = std.text.from_utf8_lossy(name)
+    let .Some(piece) = Piece.open(slug, width, height, density) else { return 0u64 }
+    std.hot.box_new<Piece>(move piece)
 }
 
 @export("site_close")
 pub fn site_close(handle: u64) -> u32 {
-    if std.hot.try_box_drop<Clover>(handle) { 1u32 } else { 0u32 }
+    if std.hot.try_box_drop<Piece>(handle) { 1u32 } else { 0u32 }
 }
 
-/// Advances to `t` seconds and writes the frame to `out`. Returns the bytes written.
+/// A pixel piece's grid as `width << 32 | height`, or 0 for a piece that draws lines.
+@export("site_raster")
+pub fn site_raster(handle: u64) -> u64 {
+    let .Some(piece) = std.hot.try_box_take<Piece>(handle) else { return 0u64 }
+    let packed = match piece.raster() {
+        .Some(size) => (size.w << 32) | size.h,
+        .None => 0u64,
+    }
+    let _ = std.hot.try_box_put<Piece>(handle, move piece)
+    packed
+}
+
+/// Advances to `t` seconds and writes the frame to `out`: pixels, or lines as described in
+/// `scene.blood`. Returns the bytes written; 0 means the picture has not changed.
+/// `flags`: 1 when a button is held, 2 when the pointer is over the canvas.
 @export("site_frame")
-pub fn site_frame(handle: u64, t: f64, dt: f64, x: f64, y: f64, dx: f64, dy: f64, held: u32, mut out: [u8]) -> u32 {
-    let .Some(c) = std.hot.try_box_take<Clover>(handle) else { return 0u32 }
-    c.step(t, dt, Input { x, y, dx, dy, held: held != 0u32 })
-    let n = c.draw(t, mut out)
-    let _ = std.hot.try_box_put<Clover>(handle, move c)
+pub fn site_frame(handle: u64, t: f64, dt: f64, x: f64, y: f64, dx: f64, dy: f64, flags: u32, mut out: [u8]) -> u32 {
+    let .Some(piece) = std.hot.try_box_take<Piece>(handle) else { return 0u32 }
+    let input = Input { x, y, dx, dy, held: (flags & 1u32) != 0u32, present: (flags & 2u32) != 0u32 }
+    let (next, n) = (move piece).frame(t, dt, input, mut out)
+    let _ = std.hot.try_box_put<Piece>(handle, move next)
     n.to_u32()
 }
 
@@ -26,7 +103,8 @@ pub fn site_frame(handle: u64, t: f64, dt: f64, x: f64, y: f64, dx: f64, dy: f64
 pub fn root(flag: u32) -> u32 {
     if flag == 1u32 {
         let scratch: [u8; 64] = [0u8; 64]
-        let h = site_open(1.0, 1.0)
+        let h = site_open(b"clover", 16.0, 16.0, 1.0)
+        let _ = site_raster(h)
         let _ = site_frame(h, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0u32, mut scratch)
         let _ = site_close(h)
     }

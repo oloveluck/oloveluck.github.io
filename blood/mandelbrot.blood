@@ -1,0 +1,218 @@
+/// A tour of the Mandelbrot set in precise stills. The view holds while the picture sharpens,
+/// coarse blocks first and then four samples to a pixel, and dissolves into the next. A tap
+/// goes deeper wherever it lands.
+///
+/// A still is far more work than a frame can hold, so each frame spends a fixed budget and a
+/// cursor remembers the place.
+namespace loveluck
+
+priv const BUDGET: i64 = 1_500_000
+/// Charged per sample, because most points of the whole set cost no iterations at all.
+priv const OVERHEAD: i64 = 16
+priv const DISSOLVE: f64 = 1.2
+priv const HOLD: f64 = 9.0
+/// A place you chose stays longer before the tour moves on.
+priv const LINGER: f64 = 30.0
+priv const DEEPER: f64 = 6.0
+/// Beyond this, neighbouring pixels are the same `f64`.
+priv const DEEPEST: f64 = 2e-13
+
+@derive(Copy)
+pub struct View { pub re: f64, pub im: f64, pub half: f64 }
+
+priv const TOUR: [View; 6] = [
+    View { re: -0.65, im: 0.0, half: 1.35 },
+    View { re: -0.7269, im: 0.1889, half: 0.009 },
+    View { re: 0.2549870375144766, im: 0.0005679790528465, half: 0.0019 },
+    View { re: -0.7453, im: 0.1127, half: 0.0007 },
+    View { re: -1.7864402, im: 0.0, half: 0.003 },
+    View { re: -0.743643887037151, im: 0.13182590420533, half: 0.00004 },
+]
+
+@derive(Copy)
+priv struct Pass { stride: u64, sample: u64 }
+
+priv const PASSES: [Pass; 7] = [
+    Pass { stride: 8, sample: 0 }, Pass { stride: 4, sample: 0 }, Pass { stride: 2, sample: 0 },
+    Pass { stride: 1, sample: 0 }, Pass { stride: 1, sample: 1 }, Pass { stride: 1, sample: 2 },
+    Pass { stride: 1, sample: 3 },
+]
+
+pub struct Mandelbrot {
+    pub size: Size
+    priv palette: Palette
+    priv view: View
+    priv stop: u64
+    priv began: f64
+    priv hold: f64
+    priv pass: u64
+    priv at: u64
+    priv painting: Vec<u32>
+    priv finished: Vec<u32>
+    priv shown: bool
+    priv pressed: bool
+    priv strayed: f64
+}
+
+pub fn Mandelbrot.new(width: f64, height: f64, density: f64) -> Mandelbrot {
+    let fit = Size.fit(width, height, density, 1_300_000.0)
+    // Whole coarse blocks only, so every pass covers the picture.
+    let size = Size { w: fit.w / 8 * 8, h: fit.h / 8 * 8 }
+    let dark = DARK.pack()
+    Mandelbrot {
+        size,
+        // Leaves the background, peaks in a warm halo that hugs the set, and falls back to
+        // the background, so the boundary shades into the black body and the wrap has no seam.
+        palette: Palette.new([
+            (0.0, DARK),
+            (0.14, Rgb { r: 22.0, g: 34.0, b: 44.0 }),
+            (0.34, Rgb { r: 54.0, g: 84.0, b: 102.0 }),
+            (0.52, Rgb { r: 118.0, g: 152.0, b: 168.0 }),
+            (0.68, Rgb { r: 206.0, g: 172.0, b: 118.0 }),
+            (0.78, Rgb { r: 240.0, g: 218.0, b: 178.0 }),
+            (0.9, Rgb { r: 92.0, g: 78.0, b: 62.0 }),
+            (1.0, DARK),
+        ]),
+        view: TOUR[0],
+        stop: 0,
+        began: 0.0,
+        hold: HOLD,
+        pass: 0,
+        at: 0,
+        painting: Vec.filled(size.count(), dark),
+        finished: Vec.filled(size.count(), dark),
+        shown: false,
+        pressed: false,
+        strayed: 0.0,
+    }
+}
+
+/// Plane units per pixel.
+priv fn Mandelbrot.unit(m: Mandelbrot) -> f64 {
+    2.0 * m.view.half / std.num.min(m.size.w, m.size.h).to_f64()
+}
+
+priv fn Mandelbrot.go(mut m: Mandelbrot, view: View, t: f64, hold: f64) {
+    let painted = std.mem.take(mut m.painting)
+    m.painting = std.mem.replace(mut m.finished, move painted)
+    let dark = DARK.pack()
+    for i in 0..m.painting.len() { m.painting[i] = dark }
+    m.view = view
+    m.began = t
+    m.hold = hold
+    m.pass = 0
+    m.at = 0
+}
+
+/// The deeper view centered on a tap, or None while there has not been one.
+priv fn Mandelbrot.tapped(mut m: Mandelbrot, input: Input) -> Option<View> {
+    if input.held {
+        if !m.pressed { m.strayed = 0.0 }
+        m.pressed = true
+        m.strayed += std.f64.abs(input.dx) + std.f64.abs(input.dy)
+        return .None
+    }
+    if !m.pressed { return .None }
+    m.pressed = false
+    if m.strayed > 0.03 || m.view.half / DEEPER < DEEPEST { return .None }
+    let unit = m.unit()
+    .Some(View {
+        re: m.view.re + input.x * 0.5 * m.size.w.to_f64() * unit,
+        im: m.view.im - input.y * 0.5 * m.size.h.to_f64() * unit,
+        half: m.view.half / DEEPER,
+    })
+}
+
+/// Iterations used and the color's place on the ramp for one point of the plane.
+pub fn mandelbrot_sample(cr: f64, ci: f64, limit: u64) -> (u64, f64) {
+    // The main cardioid and the disk beside it hold most of the interior; name them outright.
+    let q = (cr - 0.25) * (cr - 0.25) + ci * ci
+    if q * (q + cr - 0.25) <= 0.25 * ci * ci { return (0, 0.0) }
+    if (cr + 1.0) * (cr + 1.0) + ci * ci <= 0.0625 { return (0, 0.0) }
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let n: u64 = 0
+    while x * x + y * y <= 16.0 {
+        if n == limit { return (n, 0.0) }
+        let next = x * x - y * y + cr
+        y = 2.0 * x * y + ci
+        x = next
+        n += 1
+    }
+    let count = std.f64.max(0.0, smooth_count(n.to_f64(), x * x + y * y))
+    (n, std.f64.fract(std.f64.sqrt(count) * 0.0816))
+}
+
+/// Folds `next` into the average of the `k` samples before it.
+priv fn average(acc: u32, next: u32, k: u32) -> u32 {
+    let r = ((acc & 0xff) * k + (next & 0xff)) / (k + 1)
+    let g = (((acc >> 8) & 0xff) * k + ((next >> 8) & 0xff)) / (k + 1)
+    let b = (((acc >> 16) & 0xff) * k + ((next >> 16) & 0xff)) / (k + 1)
+    0xff00_0000u32 | (b << 16) | (g << 8) | r
+}
+
+priv fn blend(p: u32, q: u32, k: u32) -> u32 {
+    let j = 256 - k
+    let r = ((p & 0xff) * j + (q & 0xff) * k) >> 8
+    let g = (((p >> 8) & 0xff) * j + ((q >> 8) & 0xff) * k) >> 8
+    let b = (((p >> 16) & 0xff) * j + ((q >> 16) & 0xff) * k) >> 8
+    0xff00_0000u32 | (b << 16) | (g << 8) | r
+}
+
+priv fn Mandelbrot.sharpen(mut m: Mandelbrot) {
+    let unit = m.unit()
+    let left = m.view.re - 0.5 * m.size.w.to_f64() * unit
+    let top = m.view.im + 0.5 * m.size.h.to_f64() * unit
+    // Deeper views need longer orbits to tell the boundary from the inside.
+    let limit = (600.0 + 130.0 * std.f64.max(0.0, std.f64.log2(1.35 / m.view.half))).to_u64()
+    let w = m.size.w
+    let budget = BUDGET
+    while budget > 0 && m.pass < PASSES.len() {
+        let stride = PASSES[m.pass].stride
+        let sample = PASSES[m.pass].sample
+        let cols = w / stride
+        if m.at == cols * (m.size.h / stride) {
+            m.pass += 1
+            m.at = 0
+            continue
+        }
+        let x = m.at % cols * stride
+        let y = m.at / cols * stride
+        m.at += 1
+        // Every other block of every other row was sampled near enough by the coarser pass.
+        if stride > 1 && stride < 8 && x % (2 * stride) == 0 && y % (2 * stride) == 0 { continue }
+        let dx = if stride > 1 { stride.to_f64() * 0.5 } else { 0.25 + 0.5 * (sample % 2).to_f64() }
+        let dy = if stride > 1 { stride.to_f64() * 0.5 } else { 0.25 + 0.5 * (sample / 2).to_f64() }
+        let (spent, u) = mandelbrot_sample(left + (x.to_f64() + dx) * unit, top - (y.to_f64() + dy) * unit, limit)
+        budget -= spent.to_i64() + OVERHEAD
+        let color = m.palette.at(u)
+        if stride == 1 {
+            let i = y * w + x
+            m.painting[i] = if sample == 0 { color } else { average(m.painting[i], color, sample.to_u32()) }
+        } else {
+            for row in y..y + stride {
+                for i in row * w + x..row * w + x + stride { m.painting[i] = color }
+            }
+        }
+    }
+}
+
+pub fn Mandelbrot.frame(mut m: Mandelbrot, t: f64, _dt: f64, input: Input, mut out: [u8]) -> u64 {
+    let n = m.size.count()
+    if out.len() < n * 4 { return 0 }
+    let done = m.pass == PASSES.len()
+    if m.tapped(input) is .Some(view) {
+        m.go(view, t, LINGER)
+    } else if done && t - m.began >= DISSOLVE + m.hold {
+        m.stop = (m.stop + 1) % TOUR.len()
+        m.go(TOUR[m.stop], t, HOLD)
+    } else if done && m.shown {
+        return 0
+    }
+    m.sharpen()
+    let mix = ease((t - m.began) / DISSOLVE)
+    m.shown = mix >= 1.0 && m.pass == PASSES.len()
+    let k = (mix * 256.0).to_u32()
+    for i in 0..n { put_pixel(mut out, i, blend(m.finished[i], m.painting[i], k)) }
+    n * 4
+}

@@ -5,7 +5,6 @@ Package {
     name: "loveluck"
     src: "."
     entry: "loveluck.root"
-    toolchain: "0.0.28"
     caps: []
     test_caps: []
     ffi: Ffi { symbols: ["site_*"] }

@@ -1,0 +1,80 @@
+/// Newton's method on `(1 - u) z^d + u z^(d+1) - c`, from every point at once. The degree
+/// drifts between 2 and 6, a new root sliding in from infinity each time.
+namespace loveluck
+
+priv const LIMIT: u64 = 32
+priv const MIN_DEGREE: f64 = 2.0
+priv const STAGES: f64 = 4.0
+priv const STAGE_SECONDS: f64 = 8.0
+
+pub struct Newton { pub size: Size, priv c: Cx, priv angle: f64 }
+
+pub fn Newton.new(width: f64, height: f64, density: f64) -> Newton {
+    Newton { size: Size.fit(width, height, density, 120000.0), c: Cx { re: 1.0, im: 0.0 }, angle: 0.0 }
+}
+
+/// The lower degree and the blend toward the next, going up and then back down.
+pub fn degree_at(t: f64) -> (u64, f64) {
+    let lap = std.f64.rem_euclid(t / STAGE_SECONDS + 1.0, 2.0 * STAGES)
+    let height = if lap < STAGES { lap } else { 2.0 * STAGES - lap }
+    let whole = std.f64.min(STAGES - 1.0, std.f64.floor(height))
+    ((MIN_DEGREE + whole).to_u64(), ease(height - whole))
+}
+
+pub fn Newton.frame(mut a: Newton, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
+    let n = a.size.count()
+    if out.len() < n * 4 { return 0 }
+    let goal = if input.present {
+        Cx { re: input.x * 1.6, im: -input.y * 1.6 }
+    } else {
+        a.angle += 0.15 * dt
+        Cx.unit(a.angle)
+    }
+    a.c = a.c.add(goal.sub(a.c).scale(chase(3.0, dt)))
+    let (degree, u) = degree_at(t)
+    let unit = 2.6 / std.num.min(a.size.w, a.size.h).to_f64()
+    let left = 0.5 - 0.5 * a.size.w.to_f64()
+    let top = 0.5 * a.size.h.to_f64() - 0.5
+    for i in 0..n {
+        let zr = (left + (i % a.size.w).to_f64()) * unit
+        let zi = (top - (i / a.size.w).to_f64()) * unit
+        put_pixel(mut out, i, basin(zr, zi, a.c, degree, u))
+    }
+    n * 4
+}
+
+priv fn basin(zr0: f64, zi0: f64, c: Cx, degree: u64, u: f64) -> u32 {
+    let zr = zr0
+    let zi = zi0
+    let d = degree.to_f64()
+    let v = 1.0 - u
+    for n in 0..LIMIT {
+        let lr: f64 = 1.0
+        let li: f64 = 0.0
+        for _ in 1..degree {
+            let r = lr * zr - li * zi
+            li = lr * zi + li * zr
+            lr = r
+        }
+        // l is z^(d-1), m is z^d.
+        let mr = lr * zr - li * zi
+        let mi = lr * zi + li * zr
+        let pr = v * mr + u * (mr * zr - mi * zi) - c.re
+        let pi = v * mi + u * (mr * zi + mi * zr) - c.im
+        let p2 = pr * pr + pi * pi
+        if p2 < 1e-8 {
+            // Convergence is quadratic, so how far past the threshold it landed is a fraction of a step.
+            let extra = std.f64.ln(std.f64.ln(std.f64.max(p2, 1e-300)) / -18.420_680_743_952_367) / 0.693_147_180_559_945_3
+            let modulus = std.f64.max(1e-12, std.f64.sqrt(zr * zr + zi * zi))
+            let glow = (n.to_f64() - extra) / 13.0
+            return DARK.mix(hue(zr / modulus, zi / modulus), std.f64.clamp(0.10 + glow, 0.0, 1.0)).pack()
+        }
+        let dr = v * d * lr + u * (d + 1.0) * mr
+        let di = v * d * li + u * (d + 1.0) * mi
+        let d2 = dr * dr + di * di
+        if d2 < 1e-18 { return DARK.pack() }
+        zr -= (pr * dr + pi * di) / d2
+        zi -= (pi * dr - pr * di) / d2
+    }
+    DARK.pack()
+}

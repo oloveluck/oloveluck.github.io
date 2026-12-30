@@ -1,0 +1,160 @@
+/// The HTML of every page.
+namespace site
+
+pub const ORIGIN: str = "https://oloveluck.github.io"
+
+pub fn escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+/// A whole page. `extra` goes at the end of the head and `class` on the body.
+priv fn page(title: str, about: str, path: str, class: str, extra: str, body: str) -> str {
+    let t = escape(title)
+    let d = escape(about)
+    """
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>$t</title>
+      <meta name="description" content="$d">
+      <meta property="og:title" content="$t">
+      <meta property="og:description" content="$d">
+      <link rel="canonical" href="$ORIGIN$path">
+      <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+      <link rel="alternate" type="text/plain" href="/llms.txt" title="For language models">
+      <link rel="preconnect" href="https://fonts.googleapis.com">
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&display=swap">
+      <link rel="stylesheet" href="/style.css">
+    $extra
+    </head>
+    <body class="$class">
+    $body
+    </body>
+    </html>
+
+    """
+}
+
+priv const SCRIPT: str = "  <script type=\"module\" src=\"/main.js\"></script>"
+
+/// The home page. `card` is the hand-written middle of it, from `web/home.html`.
+pub fn home(card: str) -> str {
+    let body = """
+    <canvas class="backdrop" data-piece="clover" data-settle="190" data-live data-page aria-hidden="true"></canvas>
+    $card
+    """
+    page("Owen Loveluck", "Owen Loveluck works on healthcare software at Penelope Health, writes functional programs, and sometimes climbs mountains.", "/", "home", SCRIPT, body)
+}
+
+pub fn opinions(posts: [Post]) -> str {
+    let rows = ""
+    for p in posts {
+        rows.push("    <li><a href=\"/opinions/${p.slug}/\"><time datetime=\"${p.date}\">${p.date}</time><span>${escape(p.title)}</span></a></li>\n")
+    }
+    let body = """
+    <main class="column">
+      <nav><a href="/">← owen loveluck</a></nav>
+      <h1>opinions</h1>
+      <ul class="posts">
+    $rows  </ul>
+    </main>
+    """
+    page("Opinions · Owen Loveluck", "Essays by Owen Loveluck on software, types and thinking.", "/opinions/", "reading", "", body)
+}
+
+pub fn opinion(p: Post) -> str {
+    let html = md.to_html(p.body)
+    let title = escape(p.title)
+    let body = """
+    <main class="column">
+      <nav><a href="/opinions/">← opinions</a></nav>
+      <article>
+        <header>
+          <h1>$title</h1>
+          <time datetime="${p.date}">${p.date}</time>
+        </header>
+        <div class="prose">
+    $html
+        </div>
+      </article>
+    </main>
+    """
+    let extra = "  <link rel=\"alternate\" type=\"text/markdown\" href=\"/opinions/${p.slug}.md\">"
+    page("${p.title} · Owen Loveluck", "${p.title}, by Owen Loveluck.", "/opinions/${p.slug}/", "reading", extra, body)
+}
+
+pub fn lab(all: [Piece]) -> str {
+    let cards = ""
+    for p in all {
+        cards.push("""
+            <li><a href="/lab/${p.slug}/">
+              <canvas data-piece="${p.slug}" data-settle="${p.settle}" aria-hidden="true"></canvas>
+              <span>${p.title}</span>
+            </a></li>
+
+        """)
+    }
+    let body = """
+    <main class="gallery">
+      <nav><a href="/">← owen loveluck</a></nav>
+      <h1>lab</h1>
+      <ul>
+    $cards  </ul>
+    </main>
+    """
+    page("Lab · Owen Loveluck", "Ten interactive pieces of mathematics, computed live in Blood and WebAssembly.", "/lab/", "reading", SCRIPT, body)
+}
+
+/// One piece, filling the window. `before` and `after` are its neighbors in the lab.
+pub fn piece(p: Piece, before: Piece, after: Piece) -> str {
+    let body = """
+    <canvas class="stage" data-piece="${p.slug}" data-settle="${p.settle}" data-live tabindex="-1" aria-label="${escape(p.title)}, animated"></canvas>
+    <nav class="top"><a href="/lab/">← lab</a></nav>
+    <main class="caption">
+      <h1>${escape(p.title)}</h1>
+      <p>${escape(p.about)}</p>
+      <p class="hint">${escape(p.hint)}</p>
+    </main>
+    <nav class="pager" aria-label="Lab">
+      <button type="button" data-pause aria-pressed="false">pause</button>
+      <a href="/lab/${before.slug}/" rel="prev" title="${escape(before.title)}">prev</a>
+      <a href="/lab/${after.slug}/" rel="next" title="${escape(after.title)}">next</a>
+    </nav>
+    """
+    page("${p.title} · Owen Loveluck", p.about, "/lab/${p.slug}/", "exhibit", SCRIPT, body)
+}
+
+pub fn missing() -> str {
+    let body = """
+    <main class="column">
+      <h1>nothing here</h1>
+      <p>That page does not exist. Try <a href="/">the front door</a>.</p>
+    </main>
+    """
+    page("Not found · Owen Loveluck", "This page does not exist.", "/404.html", "reading", "", body)
+}
+
+/// `llms.txt`, from its hand-written template.
+pub fn llms(template: str, posts: [Post], all: [Piece]) -> str {
+    let essays = ""
+    for p in posts { essays.push("- [${p.title}]($ORIGIN/opinions/${p.slug}.md): ${p.date}\n") }
+    let lab = ""
+    for p in all { lab.push("- [${p.title}]($ORIGIN/lab/${p.slug}/): ${p.about}\n") }
+    template.replace("{{opinions}}\n", essays).replace("{{lab}}\n", lab)
+}
+
+pub fn sitemap(posts: [Post], all: [Piece]) -> str {
+    let urls = ""
+    for path in ["/", "/opinions/", "/lab/"] { urls.push("  <url><loc>$ORIGIN$path</loc></url>\n") }
+    for p in posts { urls.push("  <url><loc>$ORIGIN/opinions/${p.slug}/</loc><lastmod>${p.date}</lastmod></url>\n") }
+    for p in all { urls.push("  <url><loc>$ORIGIN/lab/${p.slug}/</loc></url>\n") }
+    """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    $urls</urlset>
+
+    """
+}

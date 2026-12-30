@@ -1,0 +1,66 @@
+/// The lab's catalog. A slug is also the name `blood/exports.blood` opens the piece by.
+namespace site
+
+pub struct Piece {
+    pub slug: str
+    pub title: str
+    pub about: str
+    pub hint: str
+    /// Frames to run before a thumbnail is worth looking at.
+    pub settle: u64
+}
+
+pub fn pieces() -> Vec<Piece> {
+    [
+        Piece {
+            slug: "epicycles", title: "fourier epicycles", settle: 230,
+            about: "Any closed curve is a sum of circles turning at whole-number speeds. This heart takes exactly eight of them.",
+            hint: "Draw a loop and the circles will learn to trace it.",
+        },
+        Piece {
+            slug: "clover", title: "fourier clover", settle: 190,
+            about: "Four hearts joined at their tips, drawn in one stroke by thirty-two circles.",
+            hint: "Drag to spin it.",
+        },
+        Piece {
+            slug: "mandelbrot", title: "mandelbrot set", settle: 60,
+            about: "Start at zero and repeat z → z² + c. The dark body is every c that never escapes, and the tour stops at six places along its edge.",
+            hint: "Tap anywhere to go deeper.",
+        },
+        Piece {
+            slug: "julia", title: "julia set", settle: 40,
+            about: "The Mandelbrot rule, z → z² + c, with c held still and the starting point varied instead. As c moves, the set joins up and falls to dust.",
+            hint: "Move the pointer to choose c.",
+        },
+        Piece {
+            slug: "newton", title: "newton fractal", settle: 60,
+            about: "Newton’s method hunting for the roots of a polynomial from every starting point at once. Color says which root it found, and brightness how long it took.",
+            hint: "Move the pointer to move the roots.",
+        },
+        Piece {
+            slug: "mobius", title: "möbius flow", settle: 1,
+            about: "The map (az + b) / (cz + d), with each point colored by where it lands. The grid bends, but its lines still cross at right angles.",
+            hint: "The point sent to infinity follows your pointer.",
+        },
+        Piece {
+            slug: "lorenz", title: "lorenz attractor", settle: 460,
+            about: "Two paths through the same three equations, starting a thousandth apart. They travel together for a while, then lose each other completely.",
+            hint: "Drag to turn it.",
+        },
+        Piece {
+            slug: "fern", title: "barnsley fern", settle: 60,
+            about: "One point, moved over and over by one of four maps picked at random. The places it lands draw a fern made of smaller copies of itself.",
+            hint: "Move the pointer to blow on it.",
+        },
+        Piece {
+            slug: "knot", title: "torus knots", settle: 40,
+            about: "A torus knot winds p times around a ring while circling its tube q times. Each one here gives way to the next.",
+            hint: "Drag to turn it.",
+        },
+        Piece {
+            slug: "hopf", title: "hopf fibration", settle: 40,
+            about: "Every point of a sphere has its own circle in four dimensions. Projected into three, no two circles touch and every pair is linked.",
+            hint: "Drag to turn it.",
+        },
+    ]
+}

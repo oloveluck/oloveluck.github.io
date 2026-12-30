@@ -1,0 +1,8 @@
+/// Writes the site's pages: `site <repository> <output>`.
+Package {
+    name: "site"
+    src: "."
+    entry: "site.main"
+    deps: [Dep { name: "md", source: .Blood }]
+    caps: [.Env, .Fs, .Stdio]
+}

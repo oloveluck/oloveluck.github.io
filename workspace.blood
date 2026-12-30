@@ -1,0 +1,5 @@
+/// `blood` is the maths, compiled to WebAssembly. `site` writes the pages.
+Workspace {
+    members: ["blood", "site"]
+    toolchain: "0.0.28"
+}

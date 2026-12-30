@@ -1,0 +1,90 @@
+/// The Barnsley fern by the chaos game: affine maps picked at random leave points whose
+/// density draws the fern. Density decays every frame, so it can bend in the wind.
+namespace loveluck
+
+priv const DEPOSITS: u64 = 60000
+priv const DECAY: f64 = 0.965
+
+pub struct Fern {
+    pub size: Size
+    priv density: Vec<f32>
+    priv palette: Palette
+    priv seed: u64
+    priv p: Cx
+    priv wind: f64
+}
+
+pub fn Fern.new(width: f64, height: f64, density: f64) -> Fern {
+    let size = Size.fit(width, height, density, 420000.0)
+    Fern {
+        size,
+        density: Vec.filled(size.count(), 0.0f32),
+        palette: Palette.new([
+            (0.0, DARK),
+            (0.3, Rgb { r: 34.0, g: 56.0, b: 44.0 }),
+            (0.65, Rgb { r: 98.0, g: 142.0, b: 108.0 }),
+            (1.0, Rgb { r: 222.0, g: 236.0, b: 204.0 }),
+        ]),
+        seed: 0x5eed_5eed_5eed,
+        p: Cx { re: 0.0, im: 0.0 },
+        wind: 0.0,
+    }
+}
+
+@overflow(wrap)
+priv fn next_seed(seed: u64) -> u64 { seed * 6364136223846793005 + 1442695040888963407 }
+
+pub fn Fern.frame(mut f: Fern, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
+    let n = f.size.count()
+    if out.len() < n * 4 { return 0 }
+    let blow = if input.present { input.x * 0.075 } else { 0.0 }
+    f.wind += (blow - f.wind) * chase(2.5, dt)
+    // The frond map turns a little each time it repeats, so small angles swing the tip widest.
+    let theta = -0.047 - f.wind + 0.014 * std.f64.sin(0.6 * t) + 0.006 * std.f64.sin(1.7 * t)
+    let fa = 0.851 * std.f64.cos(theta)
+    let fb = -0.851 * std.f64.sin(theta)
+    let w = f.size.w.to_f64()
+    let h = f.size.h.to_f64()
+    let scale = std.f64.min(h * 0.86 / 10.0, w * 0.9 / 6.0)
+    let left = w / 2.0
+    let ground = h * 0.95
+    for i in 0..n { f.density[i] = f.density[i] * DECAY.to_f32() }
+    let x = f.p.re
+    let y = f.p.im
+    for _ in 0..DEPOSITS {
+        f.seed = next_seed(f.seed)
+        let pick = (f.seed >> 33) % 100
+        let nx: f64 = 0.0
+        let ny: f64 = 0.0
+        if pick < 1 {
+            ny = 0.16 * y
+        } else if pick < 86 {
+            nx = fa * x + fb * y
+            ny = fa * y - fb * x + 1.6
+        } else if pick < 93 {
+            nx = 0.2 * x - 0.26 * y
+            ny = 0.23 * x + 0.22 * y + 1.6
+        } else {
+            nx = 0.28 * y - 0.15 * x
+            ny = 0.26 * x + 0.24 * y + 0.44
+        }
+        x = nx
+        y = ny
+        let px = left + x * scale
+        let py = ground - y * scale
+        if px >= 0.0 && px < w && py >= 0.0 && py < h {
+            let at = py.to_u64() * f.size.w + px.to_u64()
+            f.density[at] = f.density[at] + 1.0f32
+        }
+    }
+    f.p = Cx { re: x, im: y }
+    // Bigger pictures spread the same points thinner; scale the exposure to match.
+    let exposure = scale * scale / 900.0
+    let blank = DARK.pack()
+    for i in 0..n {
+        let d = f.density[i].to_f64()
+        let color = if d < 0.02 { blank } else { f.palette.at(std.f64.log1p(d * exposure * 1.6) * 0.26) }
+        put_pixel(mut out, i, color)
+    }
+    n * 4
+}

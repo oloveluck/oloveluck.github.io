@@ -1,0 +1,72 @@
+/// Pictures computed pixel by pixel. A pixel is a little-endian `0xAABBGGRR` word.
+namespace loveluck
+
+@derive(Copy)
+pub struct Size { pub w: u64, pub h: u64 }
+
+/// The largest grid that fits a `width` by `height` canvas of `density` device pixels per
+/// pixel without exceeding `limit` pixels in all.
+pub fn Size.fit(width: f64, height: f64, density: f64, limit: f64) -> Size {
+    let s = std.f64.min(density, std.f64.sqrt(limit / (width * height)))
+    Size { w: std.num.max(8u64, (width * s).to_u64()), h: std.num.max(8u64, (height * s).to_u64()) }
+}
+
+pub fn Size.count(s: Size) -> u64 { s.w * s.h }
+
+@derive(Copy)
+pub struct Rgb { pub r: f64, pub g: f64, pub b: f64 }
+
+pub const DARK: Rgb = Rgb { r: 10.0, g: 10.0, b: 10.0 }
+
+pub fn Rgb.mix(a: Rgb, b: Rgb, f: f64) -> Rgb {
+    Rgb { r: a.r + (b.r - a.r) * f, g: a.g + (b.g - a.g) * f, b: a.b + (b.b - a.b) * f }
+}
+
+pub fn Rgb.pack(c: Rgb) -> u32 {
+    0xff00_0000u32 | (c.b.to_u8().to_u32() << 16) | (c.g.to_u8().to_u32() << 8) | c.r.to_u8().to_u32()
+}
+
+/// A color ramp through evenly read `stops`, each at a position from 0 to 1.
+pub struct Palette { priv colors: Vec<u32> }
+
+priv const SHADES: u64 = 1024
+
+pub fn Palette.new(stops: [(f64, Rgb)]) -> Palette {
+    let colors: Vec<u32> = []
+    let k: u64 = 0
+    for i in 0..SHADES {
+        let u = i.to_f64() / (SHADES - 1).to_f64()
+        while k + 2 < stops.len() && u > stops[k + 1].0 { k += 1 }
+        let (u0, c0) = stops[k]
+        let (u1, c1) = stops[k + 1]
+        colors.push(c0.mix(c1, std.f64.clamp((u - u0) / (u1 - u0), 0.0, 1.0)).pack())
+    }
+    Palette { colors }
+}
+
+/// The color at `u`, clamped to the ramp's ends.
+@inline
+pub fn Palette.at(p: Palette, u: f64) -> u32 {
+    p.colors[std.num.min(SHADES - 1, (std.f64.max(0.0, u) * SHADES.to_f64()).to_u64())]
+}
+
+@inline
+pub fn put_pixel(mut out: [u8], i: u64, color: u32) { std.bytes.store_u32_le_slice(mut out, i * 4, color) }
+
+/// `n + 1 - log2(log |z|)` for an orbit that left the disk of radius 2 at step `n` with
+/// squared modulus `m2`: the escape count without its steps.
+@inline
+pub fn smooth_count(n: f64, m2: f64) -> f64 {
+    n + 1.0 - std.f64.ln(0.5 * std.f64.ln(m2)) / 0.693_147_180_559_945_3
+}
+
+/// A muted color for each direction, closing on itself after a full turn. Takes the
+/// direction as a unit vector so callers need no arctangent.
+@inline
+pub fn hue(c: f64, s: f64) -> Rgb {
+    Rgb {
+        r: 122.0 + 62.0 * c,
+        g: 136.0 + 34.0 * (c * -0.504_846 - s * 0.863_209),
+        b: 144.0 + 52.0 * (c * -0.490_261 + s * 0.871_576),
+    }
+}

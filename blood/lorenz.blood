@@ -1,0 +1,79 @@
+/// The Lorenz attractor: two trajectories started a hair apart. They move in lockstep, then
+/// tear apart; every so often the second is brought back beside the first.
+namespace loveluck
+
+priv const SIGMA: f64 = 10.0
+priv const RHO: f64 = 28.0
+priv const BETA: f64 = 8.0 / 3.0
+priv const STEP: f64 = 0.004
+priv const SPEED: f64 = 0.8
+priv const KEEP: f64 = 9.0
+priv const REUNION: f64 = 36.0
+priv const NUDGE: f64 = 0.001
+
+pub struct Lorenz {
+    priv a: V3
+    priv b: V3
+    priv trail_a: Trail
+    priv trail_b: Trail
+    priv owed: f64
+    priv reunion: f64
+    priv scene: Scene
+    priv spin: Spin
+    priv width: f64
+    priv height: f64
+}
+
+pub fn Lorenz.new(width: f64, height: f64) -> Lorenz {
+    Lorenz {
+        a: V3 { x: 1.0, y: 1.0, z: 20.0 },
+        b: V3 { x: 1.0 + NUDGE, y: 1.0, z: 20.0 },
+        trail_a: Trail.new(KEEP),
+        trail_b: Trail.new(KEEP),
+        owed: 0.0,
+        reunion: REUNION,
+        scene: Scene.new(),
+        spin: Spin.new(0.0),
+        width,
+        height,
+    }
+}
+
+priv fn flow(p: V3) -> V3 {
+    V3 { x: SIGMA * (p.y - p.x), y: p.x * (RHO - p.z) - p.y, z: p.x * p.y - BETA * p.z }
+}
+
+/// One fourth-order Runge-Kutta step.
+pub fn lorenz_step(p: V3) -> V3 {
+    let k1 = flow(p)
+    let k2 = flow(p.add(k1.scale(STEP / 2.0)))
+    let k3 = flow(p.add(k2.scale(STEP / 2.0)))
+    let k4 = flow(p.add(k3.scale(STEP)))
+    p.add(k1.add(k2.scale(2.0)).add(k3.scale(2.0)).add(k4).scale(STEP / 6.0))
+}
+
+pub fn Lorenz.frame(mut l: Lorenz, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
+    if t > l.reunion {
+        l.b = V3 { x: l.a.x + NUDGE, ..l.a }
+        l.trail_b.clear()
+        l.reunion = t + REUNION
+    }
+    // The wings lie in the attractor's x-z plane; z is centered on the lobes.
+    let scale = std.f64.min(l.width, l.height * 1.2) / 58.0
+    let steps = std.f64.floor((l.owed + dt * SPEED) / STEP)
+    l.owed += dt * SPEED - steps * STEP
+    for i in 1..=steps.to_u64() {
+        l.a = lorenz_step(l.a)
+        l.b = lorenz_step(l.b)
+        let ti = t - dt + dt * i.to_f64() / steps
+        l.trail_a.push(ti, V3 { x: l.a.x * scale, y: (RHO - 3.0 - l.a.z) * scale, z: l.a.y * scale })
+        l.trail_b.push(ti, V3 { x: l.b.x * scale, y: (RHO - 3.0 - l.b.z) * scale, z: l.b.y * scale })
+    }
+    l.trail_a.forget(t)
+    l.trail_b.forget(t)
+    l.spin.tumble(dt, input, V3 { x: 0.05, y: 1.0, z: 0.1 }, 0.14)
+    l.scene.clear()
+    l.trail_a.draw(mut l.scene, l.spin.pose, Ink { r: 0x8f, g: 0xc4, b: 0xdc, width: 1.7, alpha: 0.9 })
+    l.trail_b.draw(mut l.scene, l.spin.pose, Ink { r: 0xdc, g: 0xb0, b: 0x74, width: 1.7, alpha: 0.9 })
+    l.scene.project(1.6 * std.f64.min(l.width, l.height), l.width, l.height, mut out)
+}

@@ -1,0 +1,43 @@
+/// Opinions: markdown files with a `title` and a `date` in their front matter.
+namespace site
+
+pub struct Post { pub slug: str, pub title: str, pub date: str, pub body: str }
+
+pub struct BadPost { pub file: str, pub why: str }
+
+priv fn field(header: str, name: str) -> Option<str> {
+    let key = "$name: "
+    for line in header.split("\n") {
+        if line.starts_with(key) { return .Some(line[key.len()..].trim()) }
+    }
+    .None
+}
+
+/// Reads one post. A leading heading that repeats the title is dropped; the page has its own.
+pub fn parse_post(file: str, text: str) -> Post fails { BadPost } {
+    let open = "---\n"
+    let shut = "\n---\n"
+    if !text.starts_with(open) { fail BadPost { file: file.clone(), why: "no front matter" } }
+    let end = try { text.find_from(shut, open.len())? } catch {
+        std.NotFound { .. } => fail BadPost { file: file.clone(), why: "front matter never ends" },
+    }
+    let header = text[open.len()..end].clone()
+    let .Some(title) = field(header, "title") else { fail BadPost { file: file.clone(), why: "no title" } }
+    let .Some(date) = field(header, "date") else { fail BadPost { file: file.clone(), why: "no date" } }
+    let body = text[end + shut.len()..].trim()
+    let heading = "# $title\n"
+    if body.starts_with(heading) { body = body[heading.len()..].trim() }
+    Post { slug: file[..file.len() - ".md".len()].clone(), title, date, body }
+}
+
+/// Every post in `dir`, newest first.
+pub fn read_posts(dir: str) -> Vec<Post> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadPost } {
+    let posts: Vec<Post> = []
+    for entry in std.sys.Fs.list(dir)? {
+        if !entry.name.ends_with(".md") { continue }
+        let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+        posts.push(parse_post(entry.name, text)?)
+    }
+    posts.sort_by({ (a: Post, b: Post) -> std.Ordering => b.date.cmp(a.date) })
+    posts
+}

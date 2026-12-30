@@ -1,0 +1,83 @@
+/// Turning a shape by hand: drags rotate it directly and a flick leaves it spinning.
+namespace loveluck
+
+priv const DRAG_GAIN: f64 = 3.0
+priv const ROLL_GAIN: f64 = 1.2
+priv const MAX_SPIN: f64 = 12.0
+priv const SPIN_SMOOTHING: f64 = 10.0
+priv const SPIN_DECAY: f64 = 1.2
+
+pub const AXIS_X: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }
+pub const AXIS_Y: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+pub const AXIS_Z: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 }
+
+/// One frame of pointer state. The canvas center is 0 and its edges are 1.
+@derive(Copy)
+pub struct Input {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub dx: f64 = 0.0
+    pub dy: f64 = 0.0
+    /// A button or finger is down.
+    pub held: bool = false
+    /// The pointer moved recently, so `x` and `y` mean something.
+    pub present: bool = false
+}
+
+@derive(Copy)
+pub struct Spin {
+    pub pose: Quat
+    pub velocity: V3
+    /// Seconds since the shape was last held.
+    pub idle: f64
+}
+
+pub fn Spin.new(idle: f64) -> Spin { Spin { pose: Quat { r: 1.0 }, velocity: V3 { x: 0.0 }, idle } }
+
+pub fn Spin.turn(mut s: Spin, dt: f64, input: Input) {
+    if !input.held {
+        s.idle += dt
+        let speed = s.velocity.len()
+        if speed * dt > 1e-9 {
+            s.pose = Quat.axis_angle(s.velocity, speed * dt).mul(s.pose).normalize()
+        }
+        s.velocity = s.velocity.scale(std.f64.exp(-SPIN_DECAY * dt))
+        return
+    }
+    s.idle = 0.0
+    if input.dx == 0.0 && input.dy == 0.0 {
+        // Held still: the grip pins the shape and absorbs its momentum.
+        s.velocity = V3 { x: 0.0 }
+        return
+    }
+    // Circling the center reads as torque about the view axis.
+    let roll = (input.x * input.dy - input.y * input.dx) * ROLL_GAIN
+    s.pose = Quat.axis_angle(AXIS_Z, roll)
+        .mul(Quat.axis_angle(AXIS_Y, input.dx * DRAG_GAIN))
+        .mul(Quat.axis_angle(AXIS_X, input.dy * DRAG_GAIN))
+        .mul(s.pose)
+        .normalize()
+    if dt <= 1e-4 { return }
+    let measured = V3 { x: input.dy * DRAG_GAIN / dt, y: input.dx * DRAG_GAIN / dt, z: roll / dt }
+    let blend = std.f64.min(1.0, SPIN_SMOOTHING * dt)
+    let blended = s.velocity.add(measured.sub(s.velocity).scale(blend))
+    let speed = blended.len()
+    s.velocity = if speed > MAX_SPIN { blended.scale(MAX_SPIN / speed) } else { blended }
+}
+
+/// Like `turn`, but an untouched shape keeps tumbling slowly about `axis`.
+pub fn Spin.tumble(mut s: Spin, dt: f64, input: Input, axis: V3, rate: f64) {
+    s.turn(dt, input)
+    if !input.held && dt > 0.0 {
+        s.pose = Quat.axis_angle(axis, rate * dt).mul(s.pose).normalize()
+    }
+}
+
+/// 0 at or below 0, 1 at or above 1, and smooth between.
+pub fn ease(x: f64) -> f64 {
+    let u = std.f64.clamp(x, 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// How far to move toward a target in `dt` seconds when chasing it at `rate`.
+pub fn chase(rate: f64, dt: f64) -> f64 { 1.0 - std.f64.exp(-rate * dt) }

@@ -41,33 +41,22 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
 
+      - name: Resolve packages
+        run: blood --version && (blood pkg fetch || blood pkg lock)
+
       - name: Check
-        working-directory: blood
-        run: blood --version && blood check --all-errors
+        run: blood check --all-errors
 
       - name: Test
-        working-directory: blood
         run: blood test
 
       - name: Build
-        working-directory: blood
-        run: |
-          set -euo pipefail
-          mkdir -p ../dist
-          blood build loveluck.root -o ../dist/loveluck.wasm --emit cdylib --target wasm32-unknown-unknown
-          cp ../web/* ../public/favicon.svg ../public/*.txt ../dist/
-          ls -l ../dist
-
-      - name: Compare with the live Scala page
-        run: |
-          set -euo pipefail
-          npm install --silent --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1.56.1
-          python3 -m http.server 8123 --bind 127.0.0.1 --directory dist > /dev/null 2>&1 &
-          PLAYWRIGHT="$RUNNER_TEMP/pw/node_modules/playwright-core" \
-            node tools/parity.mjs https://oloveluck.github.io/ http://127.0.0.1:8123/
+        run: ./build.sh && ls -lR dist
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: site
-          path: dist
+          path: |
+            dist
+            **/package.lock

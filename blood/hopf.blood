@@ -1,0 +1,46 @@
+/// The Hopf fibration: each point of a sphere lifts to a circle of unit quaternions, and
+/// stereographic projection turns those circles into linked rings. Circles over one latitude
+/// form a torus; the latitudes drift, so the nested tori breathe.
+namespace loveluck
+
+priv const FIBERS: u64 = 30
+priv const POINTS: u64 = 72
+priv const TORI: u64 = 2
+
+pub struct Hopf { priv scene: Scene, priv spin: Spin, priv width: f64, priv height: f64 }
+
+pub fn Hopf.new(width: f64, height: f64) -> Hopf {
+    let spin = Spin.new(0.0)
+    spin.pose = Quat.axis_angle(AXIS_X, 1.0)
+    Hopf { scene: Scene.new(), spin, width, height }
+}
+
+/// The point at angle `theta` on the fiber over latitude `lat` and longitude `lon`.
+pub fn hopf_point(lat: f64, lon: f64, theta: f64) -> V3 {
+    // The half-angle rotation carrying the north pole to (lat, lon), then a turn about z.
+    let tilt = (std.f64.PI / 2.0 - lat) / 2.0
+    let (s, c) = std.f64.sin_cos(tilt)
+    let lift = Quat { r: c, i: -s * std.f64.sin(lon), j: s * std.f64.cos(lon), k: 0.0 }
+    let q = lift.mul(Quat { r: std.f64.cos(theta), i: 0.0, j: 0.0, k: std.f64.sin(theta) })
+    let f = 1.0 / (1.0 - std.f64.min(q.r, 0.97))
+    V3 { x: q.i * f, y: q.j * f, z: q.k * f }
+}
+
+pub fn Hopf.frame(mut h: Hopf, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
+    h.spin.tumble(dt, input, V3 { x: 0.7, y: 0.5, z: 0.2 }, 0.09)
+    let scale = std.f64.min(h.width, h.height) / 6.4
+    h.scene.clear()
+    for torus in 0..TORI {
+        let lat = -0.75 + 0.75 * torus.to_f64() + 0.32 * std.f64.sin(0.16 * t + torus.to_f64())
+        for i in 0..FIBERS {
+            let turn = i.to_f64() / FIBERS.to_f64()
+            let lon = std.f64.TAU * turn + 0.1 * t
+            for j in 0..=POINTS {
+                let theta = std.f64.TAU * j.to_f64() / POINTS.to_f64()
+                h.scene.point(h.spin.pose.rotate(hopf_point(lat, lon, theta).scale(scale)))
+            }
+            h.scene.finish(slate_to_warm(turn + 0.25 * torus.to_f64(), 1.3, 0.7))
+        }
+    }
+    h.scene.project(1.5 * std.f64.min(h.width, h.height), h.width, h.height, mut out)
+}

@@ -31,3 +31,4 @@ pnpm-debug.log*
 # Blood build output
 dist/
 blood/target/
+build/

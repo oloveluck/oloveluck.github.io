@@ -1,0 +1,115 @@
+namespace loveluck
+
+priv const DT: f64 = 1.0 / 60.0
+
+priv fn near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) < tol }
+
+priv fn clover_curve() -> Vec<Cx> {
+    [clover(std.f64.TAU * i.to_f64() / SAMPLES.to_f64()) for i in 0..SAMPLES]
+}
+
+test "the clover is closed and each leaf starts at the center" {
+    for i in 0..5u64 { assert clover(std.f64.TAU * i.to_f64() / 4.0).abs() < 1e-9 }
+}
+
+test "eight terms draw the heart exactly" {
+    let curve = [heart(std.f64.TAU * i.to_f64() / SAMPLES.to_f64()) for i in 0..SAMPLES]
+    let terms = fourier(curve, 8)
+    for i in 0..SAMPLES { assert pen_at(terms, i.to_f64() / SAMPLES.to_f64()).sub(curve[i]).abs() < 1e-9 }
+}
+
+test "the kept terms retrace the clover" {
+    let curve = clover_curve()
+    let terms = fourier(curve, 32)
+    for i in 0..SAMPLES { assert pen_at(terms, i.to_f64() / SAMPLES.to_f64()).sub(curve[i]).abs() < 0.5 }
+}
+
+test "a drawn square is resampled evenly" {
+    let square: Vec<Cx> = [
+        Cx { re: 0.0, im: 0.0 }, Cx { re: 64.0, im: 0.0 }, Cx { re: 64.0, im: 64.0 }, Cx { re: 0.0, im: 64.0 },
+    ]
+    let .Some(even) = resample(square) else { assert false; return }
+    assert even.len() == SAMPLES
+    for i in 0..SAMPLES { assert near(even[(i + 1) % SAMPLES].sub(even[i]).abs(), 1.0, 1e-9) }
+}
+
+test "a tap is not a drawing" {
+    let dot: Vec<Cx> = [Cx { re: 1.0, im: 0.0 }, Cx { re: 1.0, im: 1.0 }, Cx { re: 0.0, im: 1.0 }]
+    assert resample(dot) is .None
+}
+
+test "a quarter turn about z carries x to y" {
+    let v = Quat.axis_angle(AXIS_Z, std.f64.PI / 2.0).rotate(AXIS_X)
+    assert near(v.x, 0.0, 1e-12) && near(v.y, 1.0, 1e-12) && near(v.z, 0.0, 1e-12)
+}
+
+test "slerp meets both ends and stays a unit rotation" {
+    let a = Quat.axis_angle(AXIS_X, 0.3)
+    let b = Quat.axis_angle(AXIS_Y, 2.0)
+    assert near(a.slerp(b, 0.0).dot(a), 1.0, 1e-12)
+    assert near(a.slerp(b, 1.0).dot(b), 1.0, 1e-12)
+    let mid = a.slerp(b, 0.5)
+    assert near(mid.dot(mid), 1.0, 1e-12)
+}
+
+test "a flick is capped, decays, and the clover comes home" {
+    let c = Clover.new(800.0, 600.0)
+    let out: Vec<u8> = Vec.filled<u8>(1048576, 0u8)
+    for i in 0..2u64 {
+        let _ = c.frame(i.to_f64() * DT, DT, Input { x: 0.1, y: 0.1, dx: 0.9, dy: 0.2, held: true }, mut out.view_of_mut())
+    }
+    assert c.spin.velocity.len() > 1.0 && c.spin.velocity.len() <= 12.0 + 1e-9
+    for i in 2..1500u64 { let _ = c.frame(i.to_f64() * DT, DT, Input { x: 0.0 }, mut out.view_of_mut()) }
+    assert c.spin.velocity.len() < 1e-6
+    assert c.spin.pose.rotate(AXIS_Z).z > 0.95
+}
+
+test "fibers over one latitude keep their distance and close up" {
+    for i in 0..12u64 {
+        let lon = i.to_f64() * 0.5
+        assert hopf_point(-0.4, lon, 0.0).sub(hopf_point(-0.4, lon, std.f64.TAU)).len() < 1e-9
+    }
+}
+
+test "the Lorenz path stays on its attractor" {
+    let p = V3 { x: 1.0, y: 1.0, z: 20.0 }
+    for _ in 0..20000u64 { p = lorenz_step(p) }
+    assert std.f64.abs(p.x) < 25.0 && std.f64.abs(p.y) < 35.0 && p.z > 0.0 && p.z < 55.0
+}
+
+test "the degree climbs to six and returns without a jump" {
+    let (d0, u0) = degree_at(0.0)
+    let last = d0.to_f64() + u0
+    for i in 1..1280u64 {
+        let (d, u) = degree_at(i.to_f64() * 0.05)
+        let here = d.to_f64() + u
+        assert here >= 2.0 && here <= 6.0 && std.f64.abs(here - last) < 0.02
+        last = here
+    }
+}
+
+test "the Mandelbrot sample knows inside from outside" {
+    let (_, inside) = mandelbrot_sample(-0.1, 0.1, 500)
+    let (spent, _) = mandelbrot_sample(1.0, 1.0, 500)
+    assert inside == 0.0 && spent < 5
+}
+
+test "every piece opens, fills a frame, and refuses a short buffer" {
+    let names: [str; 10] = [
+        "clover", "epicycles", "fern", "hopf", "julia", "knot", "lorenz", "mandelbrot", "mobius", "newton",
+    ]
+    let out: Vec<u8> = Vec.filled<u8>(1048576, 0u8)
+    let short: Vec<u8> = Vec.filled<u8>(16, 0u8)
+    for name in names {
+        let .Some(piece) = Piece.open(name, 160.0, 120.0, 1.0) else { assert false; return }
+        for i in 0..4u64 {
+            let (next, n) = (move piece).frame(i.to_f64() * DT, DT, Input { x: 0.2, present: true }, mut out.view_of_mut())
+            assert n % 4 == 0
+            if i == 3 { assert n > 0 }
+            piece = move next
+        }
+        let (_, none) = (move piece).frame(4.0 * DT, DT, Input { x: 0.0 }, mut short.view_of_mut())
+        assert none == 0
+    }
+    assert Piece.open("nothing", 160.0, 120.0, 1.0) is .None
+}

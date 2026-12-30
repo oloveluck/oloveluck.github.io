@@ -1,34 +1,18 @@
-/// The home-page background: a Fourier clover, four hearts traced as one epicycle chain on a
-/// freely spinnable 3D plane. Drag to tumble it; left alone it glides back to a gentle sway.
+/// A Fourier clover: four hearts traced as one epicycle chain on a freely spinnable plane.
+/// Drag to tumble it; left alone it glides back to a gentle sway.
 namespace loveluck
 
 priv const PERIOD: f64 = 10.0
-priv const SAMPLES: u64 = 256
 priv const KEPT_TERMS: u64 = 32
 priv const LEAF_SCALE: f64 = 0.6
 
-// A flick completes revolutions; homing engages only once the spin has slowed.
-priv const DRAG_GAIN: f64 = 3.0
-priv const ROLL_GAIN: f64 = 1.2
-priv const MAX_SPIN: f64 = 12.0
-priv const SPIN_SMOOTHING: f64 = 10.0
-priv const SPIN_DECAY: f64 = 1.2
-priv const SPIN_HOME: f64 = 1.5
-
 priv const RECOVER_DELAY: f64 = 5.0
 priv const RECOVER_RAMP: f64 = 3.0
-priv const RECOVER_RATE: f64 = 1.0
+/// Homing engages only once the spin has slowed below this.
+priv const CALM_SPIN: f64 = 1.5
 priv const SWAY_PERIOD: f64 = 40.0
 priv const SWAY_X: f64 = 0.14
 priv const SWAY_Y: f64 = 0.22
-
-/// A longer gap (a backgrounded tab) restarts the trail instead of drawing chords across it.
-priv const STALL: f64 = 0.25
-priv const TRAIL_BANDS: u64 = 3
-
-priv const AXIS_X: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }
-priv const AXIS_Y: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
-priv const AXIS_Z: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 }
 
 /// `16 sin^3` heart; canvas y grows downward, so the mathematical y is negated.
 pub fn heart(theta: f64) -> Cx {
@@ -47,186 +31,49 @@ pub fn clover(theta: f64) -> Cx {
     base.mul(Cx.unit(std.f64.PI / 4.0 + leaf * std.f64.PI / 2.0))
 }
 
-/// One rotating arm of the chain: `coeff` turning `freq` times per period.
-@derive(Copy)
-pub struct Term { pub freq: f64, pub coeff: Cx }
-
-/// The clover's strongest Fourier terms, largest first.
-pub fn clover_terms() -> Vec<Term> {
-    let n = SAMPLES.to_f64()
-    let curve = [clover(std.f64.TAU * i.to_f64() / n) for i in 0..SAMPLES]
-    let terms: Vec<Term> = []
-    for bin in 0..SAMPLES {
-        let freq = bin.to_f64() - (n / 2.0 - 1.0)
-        let sum = Cx { re: 0.0, im: 0.0 }
-        for i in 0..SAMPLES {
-            sum = sum.add(curve[i].mul(Cx.unit(-std.f64.TAU * freq * i.to_f64() / n)))
-        }
-        terms.push(Term { freq, coeff: sum.scale(1.0 / n) })
-    }
-    terms.sort_by({ (a: Term, b: Term) -> std.Ordering => b.coeff.abs().cmp(a.coeff.abs()) })
-    terms.truncate(KEPT_TERMS)
-    terms
-}
-
-/// Where the chain's tip is at time `t`.
-pub fn pen_at(terms: [Term], t: f64) -> Cx {
-    let p = Cx { re: 0.0, im: 0.0 }
-    for term in terms { p = p.add(term.coeff.mul(Cx.unit(term.freq * std.f64.TAU / PERIOD * t))) }
-    p
-}
-
-/// Pointer state for one frame, in viewport units where the center is 0 and the edges are 1.
-@derive(Copy)
-pub struct Input {
-    pub x: f64 = 0.0
-    pub y: f64 = 0.0
-    pub dx: f64 = 0.0
-    pub dy: f64 = 0.0
-    pub held: bool = false
-}
-
-@derive(Copy)
-priv struct Ink3 { t: f64, p: Cx }
-
 pub struct Clover {
     priv terms: Vec<Term>
-    priv trail: Vec<Ink3>
+    priv trail: Trail
     priv scene: Scene
-    pub orientation: Quat
-    pub spin: V3
-    priv since_drag: f64
+    pub spin: Spin
     priv width: f64
     priv height: f64
 }
 
 pub fn Clover.new(width: f64, height: f64) -> Clover {
     let scale = std.f64.min(width, height) / 36.0
-    let terms = [Term { freq: x.freq, coeff: x.coeff.scale(scale) } for x in clover_terms()]
+    let curve = [clover(std.f64.TAU * i.to_f64() / SAMPLES.to_f64()).scale(scale) for i in 0..SAMPLES]
     Clover {
-        terms,
-        trail: [],
+        terms: fourier(curve, KEPT_TERMS),
+        trail: Trail.new(PERIOD * 0.98),
         scene: Scene.new(),
-        orientation: Quat { r: 1.0 },
-        spin: V3 { x: 0.0 },
-        since_drag: RECOVER_DELAY + RECOVER_RAMP,
+        spin: Spin.new(RECOVER_DELAY + RECOVER_RAMP),
         width,
         height,
     }
 }
 
 /// The resting pose: face-on with a slow sway.
-priv fn home(t: f64) -> Quat {
+priv fn resting(t: f64) -> Quat {
     let w = std.f64.TAU / SWAY_PERIOD * t
     Quat.axis_angle(AXIS_Y, SWAY_Y * std.f64.sin(w))
         .mul(Quat.axis_angle(AXIS_X, SWAY_X * std.f64.cos(2.0 * w)))
 }
 
-priv fn Clover.extend_trail(mut c: Clover, t: f64) {
-    let n = c.trail.len()
-    let last = if n > 0 { c.trail[n - 1].t } else { t }
-    let gap = t - last
-    if gap > STALL {
-        c.trail.clear()
-        c.trail.push(Ink3 { t, p: pen_at(c.terms, t) })
-        return
+pub fn Clover.frame(mut c: Clover, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
+    follow_pen(c.terms, t, PERIOD, mut c.trail)
+    let speed = c.spin.velocity.len()
+    c.spin.turn(dt, input)
+    if !input.held {
+        let calm = 1.0 - std.f64.min(1.0, speed / CALM_SPIN)
+        let pull = chase(ease((c.spin.idle - RECOVER_DELAY) / RECOVER_RAMP) * calm, dt)
+        c.spin.pose = c.spin.pose.slerp(resting(t), pull)
     }
-    let segments = std.f64.clamp(std.f64.ceil(gap / 0.02), 1.0, 8.0)
-    for i in 1..=segments.to_u64() {
-        let ti = last + gap * i.to_f64() / segments
-        c.trail.push(Ink3 { t: ti, p: pen_at(c.terms, ti) })
-    }
-    c.trail.retain { q => q.t >= t - PERIOD }
-}
-
-priv fn Clover.turn(mut c: Clover, t: f64, dt: f64, input: Input) {
-    if input.held {
-        c.since_drag = 0.0
-        if input.dx == 0.0 && input.dy == 0.0 {
-            // Held still: the grip pins the shape and absorbs its momentum.
-            c.spin = V3 { x: 0.0 }
-            return
-        }
-        // Circling the page center reads as torque about the view axis.
-        let roll = (input.x * input.dy - input.y * input.dx) * ROLL_GAIN
-        c.orientation = Quat.axis_angle(AXIS_Z, roll)
-            .mul(Quat.axis_angle(AXIS_Y, input.dx * DRAG_GAIN))
-            .mul(Quat.axis_angle(AXIS_X, input.dy * DRAG_GAIN))
-            .mul(c.orientation)
-            .normalize()
-        let measured = if dt > 1e-4 {
-            V3 { x: input.dy * DRAG_GAIN / dt, y: input.dx * DRAG_GAIN / dt, z: roll / dt }
-        } else {
-            c.spin
-        }
-        let blend = std.f64.min(1.0, SPIN_SMOOTHING * dt)
-        let blended = c.spin.add(measured.sub(c.spin).scale(blend))
-        let speed = blended.len()
-        c.spin = if speed > MAX_SPIN { blended.scale(MAX_SPIN / speed) } else { blended }
-        return
-    }
-    c.since_drag += dt
-    let speed = c.spin.len()
-    let turned = if speed * dt > 1e-9 {
-        Quat.axis_angle(c.spin, speed * dt).mul(c.orientation).normalize()
-    } else {
-        c.orientation
-    }
-    let u = std.f64.clamp((c.since_drag - RECOVER_DELAY) / RECOVER_RAMP, 0.0, 1.0)
-    let time_gate = u * u * (3.0 - 2.0 * u)
-    let calm_gate = 1.0 - std.f64.min(1.0, speed / SPIN_HOME)
-    let pull = 1.0 - std.f64.exp(-RECOVER_RATE * time_gate * calm_gate * dt)
-    c.orientation = turned.slerp(home(t), pull)
-    c.spin = c.spin.scale(std.f64.exp(-SPIN_DECAY * dt))
-}
-
-pub fn Clover.step(mut c: Clover, t: f64, dt: f64, input: Input) {
-    c.extend_trail(t)
-    c.turn(t, dt, input)
-}
-
-priv fn lift(q: Quat, p: Cx) -> V3 { q.rotate(V3 { x: p.re, y: p.im, z: 0.0 }) }
-
-/// Writes the frame at time `t` into `out`; see `Scene.project`.
-pub fn Clover.draw(mut c: Clover, t: f64, mut out: [u8]) -> u64 {
-    let q = c.orientation
+    let q = c.spin.pose
+    let circle = Ink { r: 0x24, g: 0x26, b: 0x28, width: 1.0, alpha: 1.0 }
+    let arm = Ink { r: 0x3a, g: 0x3e, b: 0x42, width: 1.0, alpha: 1.0 }
     c.scene.clear()
-
-    let center = Cx { re: 0.0, im: 0.0 }
-    for term in c.terms {
-        let radius = term.coeff.abs()
-        // Projected circles are ellipses, so they are sampled; large ones need more points.
-        let samples = std.f64.clamp(std.f64.floor(radius * 0.6), 16.0, 96.0)
-        for i in 0..=samples.to_u64() {
-            let rim = Cx.unit(std.f64.TAU * i.to_f64() / samples).scale(radius)
-            c.scene.point(lift(q, center.add(rim)))
-        }
-        c.scene.finish(Ink { r: 0x19, g: 0x19, b: 0x19, width: 1.0, alpha: 1.0 })
-        center = center.add(term.coeff.mul(Cx.unit(term.freq * std.f64.TAU / PERIOD * t)))
-    }
-
-    let joint = Cx { re: 0.0, im: 0.0 }
-    c.scene.point(lift(q, joint))
-    for term in c.terms {
-        joint = joint.add(term.coeff.mul(Cx.unit(term.freq * std.f64.TAU / PERIOD * t)))
-        c.scene.point(lift(q, joint))
-    }
-    c.scene.finish(Ink { r: 0x23, g: 0x23, b: 0x23, width: 1.0, alpha: 1.0 })
-
-    // The trail brightens toward the pen. Bands share a boundary point so no segment is lost.
-    let n = c.trail.len()
-    let size = std.num.max(1u64, n / TRAIL_BANDS)
-    let start: u64 = 0
-    let band: f64 = 1.0
-    while start < n {
-        let end = std.num.min(n, start + size)
-        let from = if start > 0 { start - 1 } else { 0u64 }
-        for i in from..end { c.scene.point(lift(q, c.trail[i].p)) }
-        let alpha = 0.10 + 0.25 * band / TRAIL_BANDS.to_f64()
-        c.scene.finish(Ink { r: 0x5a, g: 0x7d, b: 0x8c, width: 2.0, alpha })
-        start = end
-        band += 1.0
-    }
-
+    draw_chain(c.terms, t / PERIOD, q, circle, arm, mut c.scene)
+    c.trail.draw(mut c.scene, q, Ink { r: 0x8f, g: 0xc4, b: 0xdc, width: 2.0, alpha: 0.75 })
     c.scene.project(4.0 * std.f64.max(c.width, c.height), c.width, c.height, mut out)
 }

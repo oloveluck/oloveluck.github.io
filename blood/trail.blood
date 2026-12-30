@@ -1,0 +1,51 @@
+/// A path that remembers its last few seconds and fades with age.
+namespace loveluck
+
+/// A longer gap (a backgrounded tab) restarts the trail instead of drawing a chord across it.
+pub const STALL: f64 = 0.25
+priv const BANDS: u64 = 28
+
+@derive(Copy)
+priv struct Mark { t: f64, p: V3 }
+
+pub struct Trail { priv marks: Vec<Mark>, priv keep: f64 }
+
+/// A trail that forgets points older than `keep` seconds.
+pub fn Trail.new(keep: f64) -> Trail { Trail { marks: [], keep } }
+
+pub fn Trail.clear(mut r: Trail) { r.marks.clear() }
+
+pub fn Trail.push(mut r: Trail, t: f64, p: V3) { r.marks.push(Mark { t, p }) }
+
+/// When the newest point was added, if there is one.
+pub fn Trail.last_time(r: Trail) -> Option<f64> {
+    let n = r.marks.len()
+    if n == 0 { .None } else { .Some(r.marks[n - 1].t) }
+}
+
+pub fn Trail.forget(mut r: Trail, now: f64) {
+    let oldest = now - r.keep
+    r.marks.retain { m => m.t >= oldest }
+}
+
+/// Draws the trail turned by `q`, brightening from its tail to `ink.alpha` at the head.
+pub fn Trail.draw(r: Trail, mut scene: Scene, q: Quat, ink: Ink) {
+    let n = r.marks.len()
+    if n < 2 { return }
+    let size = std.num.max(1u64, n / BANDS)
+    let start: u64 = 0
+    while start + 1 < n {
+        // Bands share a boundary point so no segment is lost.
+        let end = std.num.min(n - 1, start + size)
+        for i in start..=end { scene.point(q.rotate(r.marks[i].p)) }
+        let u = end.to_f64() / (n - 1).to_f64()
+        scene.finish(Ink { alpha: ink.alpha * (0.08 + 0.92 * u * u), ..ink })
+        start = end
+    }
+    let head = q.rotate(r.marks[n - 1].p)
+    for i in 0..=12u64 {
+        let rim = Cx.unit(std.f64.TAU * i.to_f64() / 12.0).scale(ink.width * 0.7)
+        scene.point(head.add(V3 { x: rim.re, y: rim.im, z: 0.0 }))
+    }
+    scene.finish(Ink { width: ink.width * 1.4, ..ink })
+}

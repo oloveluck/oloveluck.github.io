@@ -1,0 +1,72 @@
+/// Closed curves as sums of turning circles.
+namespace loveluck
+
+pub const SAMPLES: u64 = 256
+
+/// One arm of the chain: `coeff` turning `freq` times per period.
+@derive(Copy)
+pub struct Term { pub freq: f64, pub coeff: Cx }
+
+/// The `keep` strongest Fourier terms of a closed curve given by `SAMPLES` even samples.
+pub fn fourier(curve: [Cx], keep: u64) -> Vec<Term> {
+    let n = SAMPLES.to_f64()
+    let turn = [Cx.unit(-std.f64.TAU * i.to_f64() / n) for i in 0..SAMPLES]
+    let terms: Vec<Term> = []
+    for bin in 0..SAMPLES {
+        let sum = Cx { re: 0.0, im: 0.0 }
+        // `bin * i` turns, taken modulo a whole turn, so one table serves every frequency.
+        for i in 0..SAMPLES { sum = sum.add(curve[i].mul(turn[(bin * i) % SAMPLES])) }
+        let freq = if bin <= SAMPLES / 2 { bin.to_f64() } else { bin.to_f64() - n }
+        terms.push(Term { freq, coeff: sum.scale(1.0 / n) })
+    }
+    terms.sort_by({ (a: Term, b: Term) -> std.Ordering => b.coeff.abs().cmp(a.coeff.abs()) })
+    terms.truncate(keep)
+    terms
+}
+
+/// Where the chain's tip is after `turns` periods.
+pub fn pen_at(terms: [Term], turns: f64) -> Cx {
+    let p = Cx { re: 0.0, im: 0.0 }
+    for term in terms { p = p.add(term.coeff.mul(Cx.unit(term.freq * std.f64.TAU * turns))) }
+    p
+}
+
+priv fn lift(q: Quat, p: Cx) -> V3 { q.rotate(V3 { x: p.re, y: p.im, z: 0.0 }) }
+
+/// Draws the circles and arms after `turns` periods, on the plane turned by `q`.
+pub fn draw_chain(terms: [Term], turns: f64, q: Quat, circle: Ink, arm: Ink, mut scene: Scene) {
+    let center = Cx { re: 0.0, im: 0.0 }
+    for term in terms {
+        let radius = term.coeff.abs()
+        // A turned circle projects to an ellipse, so it is sampled; large ones need more points.
+        let samples = std.f64.clamp(std.f64.floor(radius * 0.6), 16.0, 96.0)
+        for i in 0..=samples.to_u64() {
+            let rim = Cx.unit(std.f64.TAU * i.to_f64() / samples).scale(radius)
+            scene.point(lift(q, center.add(rim)))
+        }
+        scene.finish(circle)
+        center = center.add(term.coeff.mul(Cx.unit(term.freq * std.f64.TAU * turns)))
+    }
+    let joint = Cx { re: 0.0, im: 0.0 }
+    scene.point(lift(q, joint))
+    for term in terms {
+        joint = joint.add(term.coeff.mul(Cx.unit(term.freq * std.f64.TAU * turns)))
+        scene.point(lift(q, joint))
+    }
+    scene.finish(arm)
+}
+
+/// Extends `trail` with the pen's path up to time `t`, subdividing slow frames.
+pub fn follow_pen(terms: [Term], t: f64, period: f64, mut trail: Trail) {
+    let last = trail.last_time() ?? t
+    let gap = t - last
+    if gap > STALL { trail.clear() }
+    let from = if gap > STALL { t } else { last }
+    let steps = std.f64.clamp(std.f64.ceil((t - from) / 0.01), 1.0, 25.0)
+    for i in 1..=steps.to_u64() {
+        let ti = from + (t - from) * i.to_f64() / steps
+        let p = pen_at(terms, ti / period)
+        trail.push(ti, V3 { x: p.re, y: p.im, z: 0.0 })
+    }
+    trail.forget(t)
+}

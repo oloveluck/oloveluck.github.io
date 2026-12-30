@@ -1,0 +1,100 @@
+/// Epicycles that trace a heart, or any loop you draw.
+namespace loveluck
+
+priv const PERIOD: f64 = 12.0
+priv const HEART_TERMS: u64 = 8
+priv const DRAWN_TERMS: u64 = 72
+priv const MIN_STROKE: f64 = 60.0
+
+pub struct Epicycles {
+    priv terms: Vec<Term>
+    priv trail: Trail
+    priv scene: Scene
+    /// The stroke under the pointer, in canvas pixels from the center.
+    priv stroke: Vec<Cx>
+    priv drawing: bool
+    priv began: f64
+    priv width: f64
+    priv height: f64
+}
+
+pub fn Epicycles.new(width: f64, height: f64) -> Epicycles {
+    let scale = std.f64.min(width, height) / 40.0
+    let curve = [heart(std.f64.TAU * i.to_f64() / SAMPLES.to_f64()).scale(scale) for i in 0..SAMPLES]
+    Epicycles {
+        terms: fourier(curve, HEART_TERMS),
+        trail: Trail.new(PERIOD * 0.98),
+        scene: Scene.new(),
+        stroke: [],
+        drawing: false,
+        began: 0.0,
+        width,
+        height,
+    }
+}
+
+/// `SAMPLES` points evenly spaced along the closed polygon through `points`. None if the
+/// polygon is too short to be a drawing.
+pub fn resample(points: [Cx]) -> Option<Vec<Cx>> {
+    let n = points.len()
+    if n < 3 { return .None }
+    let total: f64 = 0.0
+    for i in 0..n { total += points[(i + 1) % n].sub(points[i]).abs() }
+    if total < MIN_STROKE { return .None }
+    let even: Vec<Cx> = []
+    let side: u64 = 0
+    let passed: f64 = 0.0
+    for k in 0..SAMPLES {
+        let goal = total * k.to_f64() / SAMPLES.to_f64()
+        let length = points[(side + 1) % n].sub(points[side]).abs()
+        while passed + length < goal && side + 1 < n {
+            passed += length
+            side += 1
+            length = points[(side + 1) % n].sub(points[side]).abs()
+        }
+        let f = if length > 0.0 { std.f64.min(1.0, (goal - passed) / length) } else { 0.0 }
+        let a = points[side]
+        even.push(a.add(points[(side + 1) % n].sub(a).scale(f)))
+    }
+    .Some(even)
+}
+
+priv fn Epicycles.sketch(mut e: Epicycles, t: f64, input: Input) {
+    if input.held {
+        if !e.drawing {
+            e.stroke.clear()
+            e.drawing = true
+        }
+        let p = Cx { re: input.x * e.width / 2.0, im: input.y * e.height / 2.0 }
+        let n = e.stroke.len()
+        if n == 0 || p.sub(e.stroke[n - 1]).abs() > 2.0 { e.stroke.push(p) }
+        return
+    }
+    if !e.drawing { return }
+    e.drawing = false
+    if resample(e.stroke) is .Some(curve) {
+        e.terms = fourier(curve, DRAWN_TERMS)
+        e.trail.clear()
+        e.began = t
+    }
+    e.stroke.clear()
+}
+
+pub fn Epicycles.frame(mut e: Epicycles, t: f64, _dt: f64, input: Input, mut out: [u8]) -> u64 {
+    e.sketch(t, input)
+    let flat = Quat { r: 1.0 }
+    let bright = Ink { r: 0x9f, g: 0xd0, b: 0xe8, width: 2.5, alpha: 0.95 }
+    e.scene.clear()
+    if e.drawing && e.stroke.len() > 3 {
+        for p in e.stroke { e.scene.point(V3 { x: p.re, y: p.im, z: 0.0 }) }
+        e.scene.finish(Ink { r: 0xc8, g: 0xa8, b: 0x78, ..bright })
+    } else {
+        let age = t - e.began
+        follow_pen(e.terms, age, PERIOD, mut e.trail)
+        let circle = Ink { r: 0x3c, g: 0x42, b: 0x48, width: 1.0, alpha: 1.0 }
+        let arm = Ink { r: 0x78, g: 0x80, b: 0x88, width: 1.2, alpha: 1.0 }
+        draw_chain(e.terms, age / PERIOD, flat, circle, arm, mut e.scene)
+        e.trail.draw(mut e.scene, flat, bright)
+    }
+    e.scene.project(4.0 * std.f64.max(e.width, e.height), e.width, e.height, mut out)
+}

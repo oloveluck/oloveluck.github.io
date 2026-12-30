@@ -1,0 +1,78 @@
+/// Torus knots: the (p, q) knot winds p times around the axis of a torus and q times around
+/// its tube. Each is a wireframe tube that crossfades into the next.
+namespace loveluck
+
+priv const KNOTS: [(f64, f64); 5] = [(2.0, 3.0), (2.0, 5.0), (3.0, 4.0), (3.0, 5.0), (2.0, 7.0)]
+priv const HOLD: f64 = 9.0
+priv const FADE: f64 = 2.5
+priv const SEGMENTS: u64 = 48
+priv const POINTS: u64 = 8
+priv const STRANDS: u64 = 8
+priv const RING: f64 = 2.0
+priv const TUBE: f64 = 0.75
+priv const THICKNESS: f64 = 0.17
+
+pub struct Knot { priv scene: Scene, priv spin: Spin, priv width: f64, priv height: f64 }
+
+pub fn Knot.new(width: f64, height: f64) -> Knot {
+    Knot { scene: Scene.new(), spin: Spin.new(0.0), width, height }
+}
+
+/// A point on the tube around the (p, q) knot: `phi` runs along it and `psi` around it.
+pub fn tube_point(p: f64, q: f64, phi: f64, psi: f64) -> V3 {
+    let (sp, cp) = std.f64.sin_cos(p * phi)
+    let (sq, cq) = std.f64.sin_cos(q * phi)
+    let ring = RING + TUBE * cq
+    let ring_d = -TUBE * q * sq
+    let tangent = V3 { x: ring_d * cp - ring * p * sp, y: ring_d * sp + ring * p * cp, z: TUBE * q * cq }
+    let along = tangent.scale(1.0 / tangent.len())
+    let radial = V3 { x: cp, y: sp, z: 0.0 }
+    let across = radial.sub(along.scale(radial.dot(along)))
+    let normal = across.scale(1.0 / across.len())
+    let binormal = V3 {
+        x: along.y * normal.z - along.z * normal.y,
+        y: along.z * normal.x - along.x * normal.z,
+        z: along.x * normal.y - along.y * normal.x,
+    }
+    let offset = normal.scale(std.f64.cos(psi)).add(binormal.scale(std.f64.sin(psi)))
+    V3 { x: ring * cp, y: ring * sp, z: TUBE * sq }.add(offset.scale(THICKNESS))
+}
+
+/// Slate to warm and back as `turns` goes from 0 to 1.
+pub fn slate_to_warm(turns: f64, width: f64, alpha: f64) -> Ink {
+    let g = 0.5 * (1.0 + std.f64.sin(std.f64.TAU * turns))
+    Ink {
+        r: (100.0 + g * 120.0).to_u8(),
+        g: (150.0 + g * 26.0).to_u8(),
+        b: (176.0 - g * 60.0).to_u8(),
+        width,
+        alpha,
+    }
+}
+
+priv fn Knot.add(mut k: Knot, which: u64, t: f64, alpha: f64) {
+    if alpha <= 0.0 { return }
+    let (p, q) = KNOTS[which % 5]
+    let scale = std.f64.min(k.width, k.height) / 6.6
+    let along = (SEGMENTS * POINTS).to_f64()
+    for strand in 0..STRANDS {
+        let psi = std.f64.TAU * strand.to_f64() / STRANDS.to_f64()
+        for segment in 0..SEGMENTS {
+            for j in 0..=POINTS {
+                let phi = std.f64.TAU * (segment * POINTS + j).to_f64() / along
+                k.scene.point(k.spin.pose.rotate(tube_point(p, q, phi, psi).scale(scale)))
+            }
+            k.scene.finish(slate_to_warm(segment.to_f64() / SEGMENTS.to_f64() - 0.06 * t, 1.2, alpha))
+        }
+    }
+}
+
+pub fn Knot.frame(mut k: Knot, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
+    k.spin.tumble(dt, input, V3 { x: 0.8, y: 0.6, z: 0.1 }, 0.17)
+    let stage = std.f64.floor(t / (HOLD + FADE))
+    let fade = ease((t - stage * (HOLD + FADE) - HOLD) / FADE)
+    k.scene.clear()
+    k.add(stage.to_u64(), t, 0.75 * (1.0 - fade))
+    k.add(stage.to_u64() + 1, t, 0.75 * fade)
+    k.scene.project(1.1 * std.f64.min(k.width, k.height), k.width, k.height, mut out)
+}
