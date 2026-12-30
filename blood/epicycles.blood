@@ -1,7 +1,7 @@
 /// Epicycles that trace a heart, or any loop you draw.
 namespace loveluck
 
-priv const PERIOD: f64 = 12.0
+priv const LOOP_PERIOD: f64 = 12.0
 priv const HEART_TERMS: u64 = 8
 priv const DRAWN_TERMS: u64 = 72
 priv const MIN_STROKE: f64 = 60.0
@@ -23,7 +23,7 @@ pub fn Epicycles.new(width: f64, height: f64) -> Epicycles {
     let curve = [heart(std.f64.TAU * i.to_f64() / SAMPLES.to_f64()).scale(scale) for i in 0..SAMPLES]
     Epicycles {
         terms: fourier(curve, HEART_TERMS),
-        trail: Trail.new(PERIOD * 0.98),
+        trail: Trail.new(LOOP_PERIOD * 0.98),
         scene: Scene.new(),
         stroke: [],
         drawing: false,
@@ -90,10 +90,10 @@ pub fn Epicycles.frame(mut e: Epicycles, t: f64, _dt: f64, input: Input, mut out
         e.scene.finish(Ink { r: 0xc8, g: 0xa8, b: 0x78, ..bright })
     } else {
         let age = t - e.began
-        follow_pen(e.terms, age, PERIOD, mut e.trail)
+        follow_pen(e.terms, age, LOOP_PERIOD, mut e.trail)
         let circle = Ink { r: 0x3c, g: 0x42, b: 0x48, width: 1.0, alpha: 1.0 }
         let arm = Ink { r: 0x78, g: 0x80, b: 0x88, width: 1.2, alpha: 1.0 }
-        draw_chain(e.terms, age / PERIOD, flat, circle, arm, mut e.scene)
+        draw_chain(e.terms, age / LOOP_PERIOD, flat, circle, arm, mut e.scene)
         e.trail.draw(mut e.scene, flat, bright)
     }
     e.scene.project(4.0 * std.f64.max(e.width, e.height), e.width, e.height, mut out)

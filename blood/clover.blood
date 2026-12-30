@@ -2,7 +2,7 @@
 /// Drag to tumble it; left alone it glides back to a gentle sway.
 namespace loveluck
 
-priv const PERIOD: f64 = 10.0
+priv const CLOVER_PERIOD: f64 = 10.0
 priv const KEPT_TERMS: u64 = 32
 priv const LEAF_SCALE: f64 = 0.6
 
@@ -45,7 +45,7 @@ pub fn Clover.new(width: f64, height: f64) -> Clover {
     let curve = [clover(std.f64.TAU * i.to_f64() / SAMPLES.to_f64()).scale(scale) for i in 0..SAMPLES]
     Clover {
         terms: fourier(curve, KEPT_TERMS),
-        trail: Trail.new(PERIOD * 0.98),
+        trail: Trail.new(CLOVER_PERIOD * 0.98),
         scene: Scene.new(),
         spin: Spin.new(RECOVER_DELAY + RECOVER_RAMP),
         width,
@@ -61,7 +61,7 @@ priv fn resting(t: f64) -> Quat {
 }
 
 pub fn Clover.frame(mut c: Clover, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
-    follow_pen(c.terms, t, PERIOD, mut c.trail)
+    follow_pen(c.terms, t, CLOVER_PERIOD, mut c.trail)
     let speed = c.spin.velocity.len()
     c.spin.turn(dt, input)
     if !input.held {
@@ -73,7 +73,7 @@ pub fn Clover.frame(mut c: Clover, t: f64, dt: f64, input: Input, mut out: [u8])
     let circle = Ink { r: 0x24, g: 0x26, b: 0x28, width: 1.0, alpha: 1.0 }
     let arm = Ink { r: 0x3a, g: 0x3e, b: 0x42, width: 1.0, alpha: 1.0 }
     c.scene.clear()
-    draw_chain(c.terms, t / PERIOD, q, circle, arm, mut c.scene)
+    draw_chain(c.terms, t / CLOVER_PERIOD, q, circle, arm, mut c.scene)
     c.trail.draw(mut c.scene, q, Ink { r: 0x8f, g: 0xc4, b: 0xdc, width: 2.0, alpha: 0.75 })
     c.scene.project(4.0 * std.f64.max(c.width, c.height), c.width, c.height, mut out)
 }

@@ -4,7 +4,7 @@
 namespace loveluck
 
 priv const FIBERS: u64 = 30
-priv const POINTS: u64 = 72
+priv const FIBER_POINTS: u64 = 72
 priv const TORI: u64 = 2
 
 pub struct Hopf { priv scene: Scene, priv spin: Spin, priv width: f64, priv height: f64 }
@@ -35,8 +35,8 @@ pub fn Hopf.frame(mut h: Hopf, t: f64, dt: f64, input: Input, mut out: [u8]) -> 
         for i in 0..FIBERS {
             let turn = i.to_f64() / FIBERS.to_f64()
             let lon = std.f64.TAU * turn + 0.1 * t
-            for j in 0..=POINTS {
-                let theta = std.f64.TAU * j.to_f64() / POINTS.to_f64()
+            for j in 0..=FIBER_POINTS {
+                let theta = std.f64.TAU * j.to_f64() / FIBER_POINTS.to_f64()
                 h.scene.point(h.spin.pose.rotate(hopf_point(lat, lon, theta).scale(scale)))
             }
             h.scene.finish(slate_to_warm(turn + 0.25 * torus.to_f64(), 1.3, 0.7))

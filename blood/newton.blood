@@ -2,7 +2,7 @@
 /// drifts between 2 and 6, a new root sliding in from infinity each time.
 namespace loveluck
 
-priv const LIMIT: u64 = 32
+priv const NEWTON_LIMIT: u64 = 32
 priv const MIN_DEGREE: f64 = 2.0
 priv const STAGES: f64 = 4.0
 priv const STAGE_SECONDS: f64 = 8.0
@@ -48,7 +48,7 @@ priv fn basin(zr0: f64, zi0: f64, c: Cx, degree: u64, u: f64) -> u32 {
     let zi = zi0
     let d = degree.to_f64()
     let v = 1.0 - u
-    for n in 0..LIMIT {
+    for n in 0..NEWTON_LIMIT {
         let lr: f64 = 1.0
         let li: f64 = 0.0
         for _ in 1..degree {

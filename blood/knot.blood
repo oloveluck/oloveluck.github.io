@@ -3,10 +3,10 @@
 namespace loveluck
 
 priv const KNOTS: [(f64, f64); 5] = [(2.0, 3.0), (2.0, 5.0), (3.0, 4.0), (3.0, 5.0), (2.0, 7.0)]
-priv const HOLD: f64 = 9.0
-priv const FADE: f64 = 2.5
+priv const KNOT_HOLD: f64 = 9.0
+priv const KNOT_FADE: f64 = 2.5
 priv const SEGMENTS: u64 = 48
-priv const POINTS: u64 = 8
+priv const TUBE_POINTS: u64 = 8
 priv const STRANDS: u64 = 8
 priv const RING: f64 = 2.0
 priv const TUBE: f64 = 0.75
@@ -54,12 +54,12 @@ priv fn Knot.add(mut k: Knot, which: u64, t: f64, alpha: f64) {
     if alpha <= 0.0 { return }
     let (p, q) = KNOTS[which % 5]
     let scale = std.f64.min(k.width, k.height) / 6.6
-    let along = (SEGMENTS * POINTS).to_f64()
+    let along = (SEGMENTS * TUBE_POINTS).to_f64()
     for strand in 0..STRANDS {
         let psi = std.f64.TAU * strand.to_f64() / STRANDS.to_f64()
         for segment in 0..SEGMENTS {
-            for j in 0..=POINTS {
-                let phi = std.f64.TAU * (segment * POINTS + j).to_f64() / along
+            for j in 0..=TUBE_POINTS {
+                let phi = std.f64.TAU * (segment * TUBE_POINTS + j).to_f64() / along
                 k.scene.point(k.spin.pose.rotate(tube_point(p, q, phi, psi).scale(scale)))
             }
             k.scene.finish(slate_to_warm(segment.to_f64() / SEGMENTS.to_f64() - 0.06 * t, 1.2, alpha))
@@ -69,8 +69,8 @@ priv fn Knot.add(mut k: Knot, which: u64, t: f64, alpha: f64) {
 
 pub fn Knot.frame(mut k: Knot, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
     k.spin.tumble(dt, input, V3 { x: 0.8, y: 0.6, z: 0.1 }, 0.17)
-    let stage = std.f64.floor(t / (HOLD + FADE))
-    let fade = ease((t - stage * (HOLD + FADE) - HOLD) / FADE)
+    let stage = std.f64.floor(t / (KNOT_HOLD + KNOT_FADE))
+    let fade = ease((t - stage * (KNOT_HOLD + KNOT_FADE) - KNOT_HOLD) / KNOT_FADE)
     k.scene.clear()
     k.add(stage.to_u64(), t, 0.75 * (1.0 - fade))
     k.add(stage.to_u64() + 1, t, 0.75 * fade)

@@ -2,7 +2,7 @@
 /// pointer takes it anywhere.
 namespace loveluck
 
-priv const LIMIT: u64 = 160
+priv const JULIA_LIMIT: u64 = 160
 priv const ORBIT: f64 = 0.7885
 
 pub struct Julia { pub size: Size, priv c: Cx, priv angle: f64, priv palette: Palette }
@@ -54,12 +54,12 @@ priv fn shade(zr: f64, zi: f64, c: Cx) -> f64 {
     let m2 = x * x + y * y
     let n: u64 = 0
     while m2 <= 16.0 {
-        if n == LIMIT { return 0.0 }
+        if n == JULIA_LIMIT { return 0.0 }
         let next = x * x - y * y + c.re
         y = 2.0 * x * y + c.im
         x = next
         m2 = x * x + y * y
         n += 1
     }
-    std.f64.sqrt(std.f64.max(0.0, smooth_count(n.to_f64(), m2)) / LIMIT.to_f64()) * 1.15
+    std.f64.sqrt(std.f64.max(0.0, smooth_count(n.to_f64(), m2)) / JULIA_LIMIT.to_f64()) * 1.15
 }

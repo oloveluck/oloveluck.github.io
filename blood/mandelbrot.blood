@@ -10,7 +10,7 @@ priv const BUDGET: i64 = 1_500_000
 /// Charged per sample, because most points of the whole set cost no iterations at all.
 priv const OVERHEAD: i64 = 16
 priv const DISSOLVE: f64 = 1.2
-priv const HOLD: f64 = 9.0
+priv const STOP_HOLD: f64 = 9.0
 /// A place you chose stays longer before the tour moves on.
 priv const LINGER: f64 = 30.0
 priv const DEEPER: f64 = 6.0
@@ -76,7 +76,7 @@ pub fn Mandelbrot.new(width: f64, height: f64, density: f64) -> Mandelbrot {
         view: TOUR[0],
         stop: 0,
         began: 0.0,
-        hold: HOLD,
+        hold: STOP_HOLD,
         pass: 0,
         at: 0,
         painting: Vec.filled(size.count(), dark),
@@ -205,7 +205,7 @@ pub fn Mandelbrot.frame(mut m: Mandelbrot, t: f64, _dt: f64, input: Input, mut o
         m.go(view, t, LINGER)
     } else if done && t - m.began >= DISSOLVE + m.hold {
         m.stop = (m.stop + 1) % TOUR.len()
-        m.go(TOUR[m.stop], t, HOLD)
+        m.go(TOUR[m.stop], t, STOP_HOLD)
     } else if done && m.shown {
         return 0
     }
