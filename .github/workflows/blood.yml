@@ -1,0 +1,64 @@
+name: Blood build
+
+# Builds and tests the Blood rewrite. It never deploys: deploy.yml still ships the live site.
+on:
+  push:
+    branches: [claude/keen-archimedes-q8fd89]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: "0.0.28"
+  BLOOD_SHA256: "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install clang and wasm-ld
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang lld
+
+      - name: Install Blood
+        run: |
+          set -euo pipefail
+          name="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$name" \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$name"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/$name" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - name: Check
+        working-directory: blood
+        run: blood --version && blood check --all-errors
+
+      - name: Test
+        working-directory: blood
+        run: blood test
+
+      - name: Build
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          mkdir -p ../dist
+          blood build loveluck.root -o ../dist/loveluck.wasm --emit cdylib --target wasm32-unknown-unknown
+          cp ../web/* ../public/favicon.svg ../public/*.txt ../dist/
+          ls -l ../dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: dist

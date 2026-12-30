@@ -1,0 +1,77 @@
+/// A 3D scene of polylines, and its projection to the draw commands the page replays.
+///
+/// Wire format, all little-endian `f32`: each polyline is
+/// `red green blue alpha width count` followed by `count` pairs of `x y`.
+namespace loveluck
+
+pub const HEADER_WORDS: u64 = 6
+priv const NEAR_EPS: f64 = 1e-3
+
+@derive(Copy)
+pub struct Ink { pub r: u8, pub g: u8, pub b: u8, pub width: f64, pub alpha: f64 }
+
+@derive(Copy)
+priv struct Path { start: u64, end: u64, ink: Ink, mean_z: f64 }
+
+pub struct Scene {
+    priv points: Vec<V3>
+    priv paths: Vec<Path>
+    priv open_at: u64
+}
+
+pub fn Scene.new() -> Scene { Scene { points: [], paths: [], open_at: 0 } }
+
+/// Empties the scene but keeps its storage, so a steady frame allocates nothing.
+pub fn Scene.clear(mut s: Scene) {
+    s.points.clear()
+    s.paths.clear()
+    s.open_at = 0
+}
+
+/// Adds a point to the path being drawn; `finish` ends that path.
+pub fn Scene.point(mut s: Scene, p: V3) { s.points.push(p) }
+
+pub fn Scene.finish(mut s: Scene, ink: Ink) {
+    let start = s.open_at
+    let end = s.points.len()
+    s.open_at = end
+    if end - start < 2 { return }
+    let sum: f64 = 0.0
+    for i in start..end { sum += s.points[i].z }
+    s.paths.push(Path { start, end, ink, mean_z: sum / (end - start).to_f64() })
+}
+
+priv fn put(mut out: [u8], mut at: u64, x: f64) {
+    std.bytes.store_u32_le_slice(mut out, at, x.to_f32().to_bits())
+    at += 4
+}
+
+/// Projects far to near for a camera `distance` behind the origin, attenuating width and
+/// alpha with depth. Returns the bytes written, or 0 if `out` is too small for the frame.
+pub fn Scene.project(mut s: Scene, distance: f64, width: f64, height: f64, mut out: [u8]) -> u64 {
+    let need = (s.paths.len() * HEADER_WORDS + s.points.len() * 2) * 4
+    if out.len() < need { return 0 }
+    s.paths.sort_by({ (a: Path, b: Path) -> std.Ordering => b.mean_z.cmp(a.mean_z) })
+    let at: u64 = 0
+    for path in s.paths {
+        let visible = true
+        for i in path.start..path.end {
+            if s.points[i].z <= NEAR_EPS - distance { visible = false }
+        }
+        if !visible { continue }
+        let k = distance / (distance + path.mean_z)
+        put(mut out, mut at, path.ink.r.to_f64())
+        put(mut out, mut at, path.ink.g.to_f64())
+        put(mut out, mut at, path.ink.b.to_f64())
+        put(mut out, mut at, path.ink.alpha * std.f64.min(1.0, k * k))
+        put(mut out, mut at, path.ink.width * k)
+        put(mut out, mut at, (path.end - path.start).to_f64())
+        for i in path.start..path.end {
+            let p = s.points[i]
+            let f = distance / (distance + p.z)
+            put(mut out, mut at, width / 2.0 + p.x * f)
+            put(mut out, mut at, height / 2.0 + p.y * f)
+        }
+    }
+    at
+}

@@ -1,0 +1,83 @@
+/// Complex numbers, 3D vectors and unit quaternions: just what the animations need.
+namespace loveluck
+
+@derive(Copy)
+pub struct Cx { pub re: f64 = 0.0, pub im: f64 = 0.0 }
+
+pub fn Cx.add(a: Cx, b: Cx) -> Cx { Cx { re: a.re + b.re, im: a.im + b.im } }
+pub fn Cx.sub(a: Cx, b: Cx) -> Cx { Cx { re: a.re - b.re, im: a.im - b.im } }
+pub fn Cx.scale(a: Cx, s: f64) -> Cx { Cx { re: a.re * s, im: a.im * s } }
+pub fn Cx.mul(a: Cx, b: Cx) -> Cx {
+    Cx { re: a.re * b.re - a.im * b.im, im: a.re * b.im + a.im * b.re }
+}
+pub fn Cx.abs(a: Cx) -> f64 { std.f64.sqrt(a.re * a.re + a.im * a.im) }
+/// The unit complex number at `angle` radians.
+pub fn Cx.unit(angle: f64) -> Cx { Cx { re: std.f64.cos(angle), im: std.f64.sin(angle) } }
+
+@derive(Copy)
+pub struct V3 { pub x: f64 = 0.0, pub y: f64 = 0.0, pub z: f64 = 0.0 }
+
+pub fn V3.add(a: V3, b: V3) -> V3 { V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+pub fn V3.sub(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+pub fn V3.scale(a: V3, s: f64) -> V3 { V3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+pub fn V3.dot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn V3.len(a: V3) -> f64 { std.f64.sqrt(a.dot(a)) }
+
+/// A quaternion `r + i + j + k`; defaults to the identity rotation.
+@derive(Copy)
+pub struct Quat { pub r: f64 = 1.0, pub i: f64 = 0.0, pub j: f64 = 0.0, pub k: f64 = 0.0 }
+
+/// Applying rotation `b` and then rotation `a` composes as `a.mul(b)`.
+pub fn Quat.mul(a: Quat, b: Quat) -> Quat {
+    Quat {
+        r: a.r * b.r - a.i * b.i - a.j * b.j - a.k * b.k,
+        i: a.r * b.i + a.i * b.r + a.j * b.k - a.k * b.j,
+        j: a.r * b.j - a.i * b.k + a.j * b.r + a.k * b.i,
+        k: a.r * b.k + a.i * b.j - a.j * b.i + a.k * b.r,
+    }
+}
+
+priv fn quat_blend(a: Quat, wa: f64, b: Quat, wb: f64) -> Quat {
+    Quat {
+        r: a.r * wa + b.r * wb,
+        i: a.i * wa + b.i * wb,
+        j: a.j * wa + b.j * wb,
+        k: a.k * wa + b.k * wb,
+    }
+}
+
+pub fn Quat.dot(a: Quat, b: Quat) -> f64 { a.r * b.r + a.i * b.i + a.j * b.j + a.k * b.k }
+
+/// Rotation by conjugation scales space by the squared norm, so products are renormalized
+/// before they accumulate drift.
+pub fn Quat.normalize(q: Quat) -> Quat {
+    let n = std.f64.sqrt(q.dot(q))
+    if n < 1e-12 { return Quat { r: 1.0 } }
+    quat_blend(q, 1.0 / n, q, 0.0)
+}
+
+/// Right-handed rotation of `angle` radians about `axis`, which must not be zero.
+pub fn Quat.axis_angle(axis: V3, angle: f64) -> Quat {
+    let s = std.f64.sin(angle / 2.0) / axis.len()
+    Quat { r: std.f64.cos(angle / 2.0), i: axis.x * s, j: axis.y * s, k: axis.z * s }
+}
+
+/// Rotates `v` by the unit quaternion `q`.
+pub fn Quat.rotate(q: Quat, v: V3) -> V3 {
+    let p = q.mul(Quat { r: 0.0, i: v.x, j: v.y, k: v.z })
+        .mul(Quat { r: q.r, i: -q.i, j: -q.j, k: -q.k })
+    V3 { x: p.i, y: p.j, z: p.k }
+}
+
+/// Spherical interpolation along the shorter arc between two unit quaternions.
+pub fn Quat.slerp(a: Quat, b: Quat, f: f64) -> Quat {
+    let raw = a.dot(b)
+    let sign: f64 = if raw < 0.0 { -1.0 } else { 1.0 }
+    let dot = raw * sign
+    if dot > 0.9995 { return quat_blend(a, 1.0 - f, b, sign * f).normalize() }
+    let theta = std.f64.acos(std.f64.min(1.0, dot))
+    let s = std.f64.sin(theta)
+    let wa = std.f64.sin((1.0 - f) * theta) / s
+    let wb = std.f64.sin(f * theta) / s
+    quat_blend(a, wa, b, sign * wb).normalize()
+}

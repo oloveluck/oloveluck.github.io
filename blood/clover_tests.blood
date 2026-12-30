@@ -1,0 +1,56 @@
+namespace loveluck
+
+priv fn near(a: f64, b: f64, tol: f64) -> bool { std.f64.max(a - b, b - a) < tol }
+
+test "the clover is closed and each leaf starts at the center" {
+    for i in 0..5u64 {
+        assert clover(std.f64.TAU * i.to_f64() / 4.0).abs() < 1e-9
+    }
+}
+
+test "the kept terms retrace the clover" {
+    let terms = clover_terms()
+    assert terms.len() == 32
+    for i in 0..64u64 {
+        let u = i.to_f64() / 64.0
+        let gap = pen_at(terms, u * 10.0).sub(clover(std.f64.TAU * u)).abs()
+        assert gap < 0.5
+    }
+}
+
+test "a quarter turn about z carries x to y" {
+    let q = Quat.axis_angle(V3 { x: 0.0, y: 0.0, z: 1.0 }, std.f64.PI / 2.0)
+    let v = q.rotate(V3 { x: 1.0, y: 0.0, z: 0.0 })
+    assert near(v.x, 0.0, 1e-12) && near(v.y, 1.0, 1e-12) && near(v.z, 0.0, 1e-12)
+}
+
+test "slerp meets both ends and stays a unit rotation" {
+    let a = Quat.axis_angle(V3 { x: 1.0, y: 0.0, z: 0.0 }, 0.3)
+    let b = Quat.axis_angle(V3 { x: 0.0, y: 1.0, z: 0.0 }, 2.0)
+    assert near(a.slerp(b, 0.0).dot(a), 1.0, 1e-12)
+    assert near(a.slerp(b, 1.0).dot(b), 1.0, 1e-12)
+    let mid = a.slerp(b, 0.5)
+    assert near(mid.dot(mid), 1.0, 1e-12)
+}
+
+test "a flick is capped, decays, and the shape comes home" {
+    let c = Clover.new(800.0, 600.0)
+    let dt = 1.0 / 60.0
+    c.step(0.0, dt, Input { x: 0.1, y: 0.1, dx: 0.9, dy: 0.2, held: true })
+    c.step(dt, dt, Input { x: 0.1, y: 0.1, dx: 0.9, dy: 0.2, held: true })
+    assert c.spin.len() > 1.0 && c.spin.len() <= 12.0 + 1e-9
+    for i in 2..1800u64 { c.step(i.to_f64() * dt, dt, Input { held: false }) }
+    assert c.spin.len() < 1e-6
+    // Face-on means the plane's normal points along z, give or take the sway.
+    assert c.orientation.rotate(V3 { x: 0.0, y: 0.0, z: 1.0 }).z > 0.95
+}
+
+test "a frame fits its buffer, and a small buffer is refused" {
+    let c = Clover.new(800.0, 600.0)
+    let small: Vec<u8> = Vec.filled<u8>(16, 0u8)
+    let big: Vec<u8> = Vec.filled<u8>(262144, 0u8)
+    for i in 0..700u64 { c.step(i.to_f64() / 60.0, 1.0 / 60.0, Input { held: false }) }
+    assert c.draw(11.65, mut small.view_of_mut()) == 0
+    let n = c.draw(11.65, mut big.view_of_mut())
+    assert n > 0 && n % 4 == 0
+}

@@ -1,0 +1,34 @@
+/// The module's C ABI. State lives behind an opaque handle; a stale or zero handle is a no-op.
+namespace loveluck
+
+@export("site_open")
+pub fn site_open(width: f64, height: f64) -> u64 {
+    std.hot.box_new<Clover>(Clover.new(width, height))
+}
+
+@export("site_close")
+pub fn site_close(handle: u64) -> u32 {
+    if std.hot.try_box_drop<Clover>(handle) { 1u32 } else { 0u32 }
+}
+
+/// Advances to `t` seconds and writes the frame to `out`. Returns the bytes written.
+@export("site_frame")
+pub fn site_frame(handle: u64, t: f64, dt: f64, x: f64, y: f64, dx: f64, dy: f64, held: u32, mut out: [u8]) -> u32 {
+    let .Some(c) = std.hot.try_box_take<Clover>(handle) else { return 0u32 }
+    c.step(t, dt, Input { x, y, dx, dy, held: held != 0u32 })
+    let n = c.draw(t, mut out)
+    let _ = std.hot.try_box_put<Clover>(handle, move c)
+    n.to_u32()
+}
+
+/// The build's entry point: it reaches every export so none is dropped.
+@export("site_root")
+pub fn root(flag: u32) -> u32 {
+    if flag == 1u32 {
+        let scratch: [u8; 64] = [0u8; 64]
+        let h = site_open(1.0, 1.0)
+        let _ = site_frame(h, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0u32, mut scratch)
+        let _ = site_close(h)
+    }
+    28u32
+}

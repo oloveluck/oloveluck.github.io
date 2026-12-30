@@ -27,3 +27,7 @@ pnpm-debug.log*
 # editor state
 .metals/
 .vscode/
+
+# Blood build output
+dist/
+blood/target/
