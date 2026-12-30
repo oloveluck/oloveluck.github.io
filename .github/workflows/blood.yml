@@ -58,7 +58,16 @@ jobs:
           cp ../web/* ../public/favicon.svg ../public/*.txt ../dist/
           ls -l ../dist
 
+      - name: Compare with the live Scala page
+        run: |
+          set -euo pipefail
+          npm install --silent --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1.56.1
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory dist > /dev/null 2>&1 &
+          PLAYWRIGHT="$RUNNER_TEMP/pw/node_modules/playwright-core" \
+            node tools/parity.mjs https://oloveluck.github.io/ http://127.0.0.1:8123/
+
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: site
           path: dist
