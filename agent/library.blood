@@ -22,7 +22,7 @@ pub fn Library.read(profile: str) -> Library {
         }
         let name = ""
         let named = false
-        for line in part.split("\n") { if !named { name = line.trim().to_lower(); named = true } }
+        for line in part.split("\n") { if !named { name = line.trim().lower(); named = true } }
         if name != ASIDE { sections.push(Section { name, text: "## ${part.trim()}" }) }
     }
     Library { profile: profile.clone(), intro, sections, essays: [] }
@@ -42,7 +42,7 @@ pub fn Library.add(mut l: Library, uri: str, text: str) {
 
 /// Everything about Owen, or one section of it.
 pub fn Library.about(l: Library, section: str) -> Option<str> {
-    let wanted = section.trim().to_lower()
+    let wanted = section.trim().lower()
     if wanted.len() == 0 {
         let all = l.intro.clone()
         for s in l.sections { all.push("\n\n${s.text}") }

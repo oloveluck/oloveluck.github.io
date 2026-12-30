@@ -23,6 +23,18 @@
 ## Speaking
 - FHIR DevDays and FHIR Camp: CQL compilers and the use of DSLs in healthcare
 
+## Open source
+Implementations of healthcare languages and standards, mostly in Racket:
+- [cql](https://github.com/oloveluck/cql): Clinical Quality Language and its Expression Logical Model (ELM)
+- [cql-to-sql](https://github.com/oloveluck/cql-to-sql): CQL libraries as SQL over SQL-on-FHIR ViewDefinitions
+- [fhirpath](https://github.com/oloveluck/fhirpath): FHIRPath with UCUM
+- [fsh](https://github.com/oloveluck/fsh): bidirectional FHIR Shorthand compiler
+- [fml](https://github.com/oloveluck/fml): FHIR Mapping Language compiler and transform engine
+- [vcl](https://github.com/oloveluck/vcl): ValueSet Compose Language parser and compiler
+- [sql-on-fhir](https://github.com/oloveluck/sql-on-fhir): SQL on FHIR ViewDefinitions and operations
+- [ucum](https://github.com/oloveluck/ucum): units of measure
+- [fhir](https://github.com/oloveluck/fhir): FHIR for agents
+
 ## Work
 - [Penelope Health](https://penelope.health) (current) - Founding engineer. US payer medical policy as structured data
 - 1upHealth (2021, and again from 2023 to October 2026) - Healthcare interoperability
