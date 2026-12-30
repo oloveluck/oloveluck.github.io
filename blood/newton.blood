@@ -65,16 +65,20 @@ priv fn basin(zr0: f64, zi0: f64, c: Cx, degree: u64, u: f64) -> u32 {
         if p2 < 1e-8 {
             // Convergence is quadratic, so how far past the threshold it landed is a fraction of a step.
             let extra = std.f64.ln(std.f64.ln(std.f64.max(p2, 1e-300)) / -18.420_680_743_952_367) / 0.693_147_180_559_945_3
-            let modulus = std.f64.max(1e-12, std.f64.sqrt(zr * zr + zi * zi))
-            let glow = (n.to_f64() - extra) / 13.0
-            return DARK.mix(hue(zr / modulus, zi / modulus), std.f64.clamp(0.10 + glow, 0.0, 1.0)).pack()
+            return basin_color(zr, zi, n.to_f64() - extra)
         }
         let dr = v * d * lr + u * (d + 1.0) * mr
         let di = v * d * li + u * (d + 1.0) * mi
         let d2 = dr * dr + di * di
-        if d2 < 1e-18 { return DARK.pack() }
+        if d2 < 1e-18 { return basin_color(zr, zi, n.to_f64()) }
         zr -= (pr * dr + pi * di) / d2
         zi -= (pi * dr - pr * di) / d2
     }
-    DARK.pack()
+    // Still on its way in from far out, where every step keeps its direction.
+    basin_color(zr, zi, NEWTON_LIMIT.to_f64())
+}
+
+priv fn basin_color(zr: f64, zi: f64, steps: f64) -> u32 {
+    let modulus = std.f64.max(1e-12, std.f64.sqrt(zr * zr + zi * zi))
+    DARK.mix(hue(zr / modulus, zi / modulus), std.f64.clamp(0.10 + steps / 14.0, 0.0, 0.92)).pack()
 }

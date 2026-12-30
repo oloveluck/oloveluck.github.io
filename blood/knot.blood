@@ -53,7 +53,7 @@ pub fn slate_to_warm(turns: f64, width: f64, alpha: f64) -> Ink {
 priv fn Knot.add(mut k: Knot, which: u64, t: f64, alpha: f64) {
     if alpha <= 0.0 { return }
     let (p, q) = KNOTS[which % 5]
-    let scale = std.f64.min(k.width, k.height) / 6.6
+    let scale = std.f64.min(k.width, k.height) / 7.2
     let along = (SEGMENTS * TUBE_POINTS).to_f64()
     for strand in 0..STRANDS {
         let psi = std.f64.TAU * strand.to_f64() / STRANDS.to_f64()

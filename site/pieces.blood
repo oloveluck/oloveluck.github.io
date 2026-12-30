@@ -13,12 +13,12 @@ pub struct Piece {
 pub fn pieces() -> Vec<Piece> {
     [
         Piece {
-            slug: "epicycles", title: "fourier epicycles", settle: 230,
+            slug: "epicycles", title: "fourier epicycles", settle: 620,
             about: "Any closed curve is a sum of circles turning at whole-number speeds. This heart takes exactly eight of them.",
             hint: "Draw a loop and the circles will learn to trace it.",
         },
         Piece {
-            slug: "clover", title: "fourier clover", settle: 190,
+            slug: "clover", title: "fourier clover", settle: 520,
             about: "Four hearts joined at their tips, drawn in one stroke by thirty-two circles.",
             hint: "Drag to spin it.",
         },

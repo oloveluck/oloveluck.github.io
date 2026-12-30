@@ -83,7 +83,7 @@ pub fn Fern.frame(mut f: Fern, t: f64, dt: f64, input: Input, mut out: [u8]) -> 
     let blank = DARK.pack()
     for i in 0..n {
         let d = f.density[i].to_f64()
-        let color = if d < 0.02 { blank } else { f.palette.at(std.f64.log1p(d * exposure * 1.6) * 0.26) }
+        let color = if d < 0.02 { blank } else { f.palette.at(std.f64.log1p(d * exposure * 0.25) * 0.16) }
         put_pixel(mut out, i, color)
     }
     n * 4

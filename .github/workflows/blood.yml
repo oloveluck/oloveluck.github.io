@@ -1,16 +1,17 @@
 name: Blood build
 
-# Builds and tests the Blood rewrite. It never deploys: deploy.yml still ships the live site.
+# Builds and tests the site. It never deploys; deploy.yml calls it and publishes the result.
 on:
   push:
-    branches: [claude/keen-archimedes-q8fd89]
+    branches-ignore: [main]
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
   group: blood-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   BLOOD_VERSION: "0.0.28"
@@ -42,7 +43,7 @@ jobs:
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
 
       - name: Resolve packages
-        run: blood --version && (blood pkg fetch || blood pkg lock)
+        run: blood --version && blood pkg fetch
 
       - name: Check
         run: blood check --all-errors
@@ -54,9 +55,6 @@ jobs:
         run: ./build.sh && ls -lR dist
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
         with:
           name: site
-          path: |
-            dist
-            **/package.lock
+          path: dist

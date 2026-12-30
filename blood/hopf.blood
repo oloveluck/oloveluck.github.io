@@ -4,7 +4,7 @@
 namespace loveluck
 
 priv const FIBERS: u64 = 30
-priv const FIBER_POINTS: u64 = 72
+priv const FIBER_POINTS: u64 = 120
 priv const TORI: u64 = 2
 
 pub struct Hopf { priv scene: Scene, priv spin: Spin, priv width: f64, priv height: f64 }

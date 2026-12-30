@@ -108,7 +108,7 @@ class View {
     canvas.height = this.raster?.height ?? Math.round(height * density)
     if (!this.raster) {
       ctx.setTransform(density, 0, 0, density, 0, 0)
-      ctx.lineJoin = ctx.lineCap = 'round'
+      ctx.lineJoin = 'round' // caps stay flat: round ones would bead where faded segments meet
     }
     this.width = width
     this.height = height

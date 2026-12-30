@@ -8,3 +8,4 @@ blood build loveluck.root -o dist/loveluck.wasm --emit cdylib --target wasm32-un
 blood build site.main -o build/site
 build/site . dist
 cp web/main.js web/style.css public/favicon.svg public/privacy.txt public/robots.txt dist/
+chmod -R a+rX dist

@@ -10,8 +10,9 @@ pub struct Julia { pub size: Size, priv c: Cx, priv angle: f64, priv palette: Pa
 pub fn Julia.new(width: f64, height: f64, density: f64) -> Julia {
     Julia {
         size: Size.fit(width, height, density, 230000.0),
-        c: Cx { re: ORBIT, im: 0.0 },
-        angle: 0.0,
+        // Starts among the connected sets, just before the dust.
+        c: Cx.unit(2.1).scale(ORBIT),
+        angle: 2.1,
         palette: Palette.new([
             (0.0, DARK),
             (0.16, Rgb { r: 14.0, g: 18.0, b: 22.0 }),
@@ -61,5 +62,5 @@ priv fn shade(zr: f64, zi: f64, c: Cx) -> f64 {
         m2 = x * x + y * y
         n += 1
     }
-    std.f64.sqrt(std.f64.max(0.0, smooth_count(n.to_f64(), m2)) / JULIA_LIMIT.to_f64()) * 1.15
+    std.f64.sqrt(std.f64.max(0.0, smooth_count(n.to_f64(), m2)) / JULIA_LIMIT.to_f64()) * 1.6
 }

@@ -43,7 +43,7 @@ priv const SCRIPT: str = "  <script type=\"module\" src=\"/main.js\"></script>"
 /// The home page. `card` is the hand-written middle of it, from `web/home.html`.
 pub fn home(card: str) -> str {
     let body = """
-    <canvas class="backdrop" data-piece="clover" data-settle="190" data-live data-page aria-hidden="true"></canvas>
+    <canvas class="backdrop" data-piece="clover" data-settle="520" data-live data-page aria-hidden="true"></canvas>
     $card
     """
     page("Owen Loveluck", "Owen Loveluck works on healthcare software at Penelope Health, writes functional programs, and sometimes climbs mountains.", "/", "home", SCRIPT, body)
