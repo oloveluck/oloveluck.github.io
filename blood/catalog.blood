@@ -25,7 +25,7 @@ pub fn catalog() -> Vec<Entry> {
         Entry {
             slug: "mandelbrot", title: "mandelbrot set", settle: 16,
             about: "Start at zero and repeat z → z² + c. The dark body is every c that never escapes, and its edge has no end: each dive magnifies it up to a trillion times.",
-            hint: "Tap anywhere to dive there. The corner shows the Julia set of the point under your pointer.",
+            hint: "Tap to dive. The corner shows the Julia set for the point under your pointer.",
         },
         Entry {
             slug: "julia", title: "julia set", settle: 2,

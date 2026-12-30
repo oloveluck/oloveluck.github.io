@@ -82,7 +82,7 @@ pub fn Model.stage_height(m: Model) -> f64 {
 }
 
 /// The size of the small Julia set over the Mandelbrot set.
-pub fn Model.inset_size(m: Model) -> (f64, f64) { if m.narrow() { (144.0, 104.0) } else { (264.0, 184.0) } }
+pub fn Model.inset_size(m: Model) -> (f64, f64) { if m.narrow() { (124.0, 90.0) } else { (264.0, 184.0) } }
 
 pub fn Model.column(m: Model) -> f64 {
     let most = if m.page == Page.Home { 500.0 } else { COLUMN_MAX }
@@ -139,7 +139,10 @@ pub fn Model.resize(mut m: Model, width: f64, height: f64) {
     let small = width == m.width && std.f64.abs(height - m.height) < 120.0 && m.stages.len() > 0
     m.width = width
     m.height = height
-    if !small { m.lay_out() }
+    if small { return }
+    m.lay_out()
+    // A paused piece starts over at its new size, so let it reach a picture worth stopping on.
+    if !m.playing { m.still = true }
 }
 
 /// Where the pointer is, in points.

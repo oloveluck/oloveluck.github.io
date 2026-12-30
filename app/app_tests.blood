@@ -64,3 +64,14 @@ test "the small Julia set follows the pointer even while the dive is paused" {
     m.tick(60.0)
     assert !m.moving() || m.stages[1].left > 0
 }
+
+test "resizing a paused piece draws it again" {
+    let m = Model.new(900.0, 700.0, false)
+    m.show("lab/julia", "")
+    m.tick(0.0)
+    let _ = on(mut m, Msg.Pause, ui.Cmds.new<Msg>())
+    m.resize(700.0, 500.0)
+    assert m.moving()
+    m.tick(0.1)
+    assert m.stages[0].fresh > 0
+}

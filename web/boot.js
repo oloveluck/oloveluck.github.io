@@ -42,7 +42,7 @@ function connect(blood, text) {
     return [at, bytes.length]
   }
 
-  const paint = (handle, id, x, y, w, h, clip) => {
+  const paint = (handle, id, x, y, w, h, clip, frame) => {
     let slot = slots.get(id)
     const grid = BigInt.asUintN(64, blood.site_grid(handle, id))
     if (!grid) return
@@ -72,6 +72,8 @@ function connect(blood, text) {
       if (n) slot.ctx.putImageData(picture, 0, 0)
       return
     }
+    if (!n && !frame && slot.laid) return // a pointer event between frames moves none of them
+    slot.laid = true
     // A piece that makes several pictures keeps each on a canvas of its own and lays them out.
     if (n) {
       const key = blood.site_picture(handle, id)
@@ -110,7 +112,7 @@ function connect(blood, text) {
       const [x, y, w, h, , , , , ...clip] = new Float32Array(blood.memory.buffer, at + 8, 12)
       if (!(flags & 1)) continue
       shown.add(id)
-      paint(handle, id, x, y, w, h, clip)
+      paint(handle, id, x, y, w, h, clip, args[1] === 0)
     }
     for (const [id, { canvas }] of slots) canvas.hidden = !shown.has(id)
     const n = blood.site_leaving(handle, path, PATH_BYTES) >>> 0
