@@ -167,6 +167,16 @@ priv fn Mandelbrot.start(mut m: Mandelbrot, view: View) {
     m.spent = 0
 }
 
+/// The point under the pointer, or in the middle of the view when there is none.
+pub fn Mandelbrot.under(m: Mandelbrot, input: Input) -> Cx {
+    if !input.present { return Cx { re: m.view.re, im: m.view.im } }
+    let unit = m.unit(m.view)
+    Cx {
+        re: m.view.re + input.x * 0.5 * m.size.w.to_f64() * unit,
+        im: m.view.im - input.y * 0.5 * m.size.h.to_f64() * unit,
+    }
+}
+
 /// Turns the dive toward a tap.
 priv fn Mandelbrot.steer(mut m: Mandelbrot, input: Input) {
     if input.held {
@@ -178,12 +188,7 @@ priv fn Mandelbrot.steer(mut m: Mandelbrot, input: Input) {
     if !m.pressed { return }
     m.pressed = false
     if m.strayed > 0.03 || m.first || m.returning || m.view.half * 0.5 < DEEPEST { return }
-    let unit = m.unit(m.view)
-    let spot = Cx {
-        re: m.view.re + input.x * 0.5 * m.size.w.to_f64() * unit,
-        im: m.view.im - input.y * 0.5 * m.size.h.to_f64() * unit,
-    }
-    m.aim = m.edge_near(m.view, spot)
+    m.aim = m.edge_near(m.view, m.under(Input { present: true, ..input }))
     m.loose = true
     m.deepest = DEEPEST
     m.rest = 0.0

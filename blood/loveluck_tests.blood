@@ -195,3 +195,24 @@ test "every piece opens, fills a frame, and refuses a short buffer" {
     }
     assert Piece.open("nothing", 160.0, 120.0, 1.0) is .None
 }
+
+test "a told Julia set starts at its point, follows it, and comes to rest" {
+    let j = Julia.within(144.0, 104.0, 2.0, 30000.0)
+    assert j.size.count() <= 32000
+    let out: Vec<u8> = Vec.filled<u8>(j.size.count() * 4, 0u8)
+    j.follow(Cx { re: -0.12, im: 0.75 })
+    let _ = j.frame(0.0, DT, Input { x: 0.9, y: 0.9, present: true }, mut out.view_of_mut())
+    assert near(j.c.re, -0.12, 1e-12) && near(j.c.im, 0.75, 1e-12)
+    j.follow(Cx { re: 0.3, im: 0.0 })
+    let last: u64 = 1
+    for i in 0..200u64 { last = j.frame(i.to_f64() * DT, DT, Input {}, mut out.view_of_mut()) }
+    assert near(j.c.re, 0.3, 1e-3) && near(j.c.im, 0.0, 1e-3) && last == 0
+}
+
+test "the Mandelbrot set knows which point is under the pointer" {
+    let m = Mandelbrot.new(160.0, 120.0, 1.0)
+    let mid = m.under(Input { x: 0.8, y: 0.8 })
+    assert mid.re == m.view.re && mid.im == m.view.im
+    let up = m.under(Input { x: 0.0, y: -1.0, present: true })
+    assert near(up.re, m.view.re, 1e-12) && near(up.im, m.view.im + m.view.half, 1e-9)
+}

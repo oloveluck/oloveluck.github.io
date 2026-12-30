@@ -18,10 +18,15 @@ pub struct Julia {
     /// Samples taken of each pixel since `c` last moved.
     priv taken: u64
     priv pace: Pace
+    /// The `c` someone else chose, which outranks the pointer.
+    priv told: Option<Cx>
 }
 
-pub fn Julia.new(width: f64, height: f64, density: f64) -> Julia {
-    let size = Size.fit(width, height, density, 620000.0).blocks()
+pub fn Julia.new(width: f64, height: f64, density: f64) -> Julia { Julia.within(width, height, density, 620000.0) }
+
+/// One with at most `most` pixels.
+pub fn Julia.within(width: f64, height: f64, density: f64, most: f64) -> Julia {
+    let size = Size.fit(width, height, density, most).blocks()
     Julia {
         size,
         // Starts among the connected sets, just before the dust.
@@ -38,13 +43,23 @@ pub fn Julia.new(width: f64, height: f64, density: f64) -> Julia {
         pixels: Vec.filled(size.count(), DARK.pack()),
         taken: 0,
         pace: Pace {},
+        told: .None,
     }
+}
+
+/// Heads for the set of `c`, starting there if this is the first one asked for.
+pub fn Julia.follow(mut j: Julia, c: Cx) {
+    if j.told.is_none() {
+        j.c = c
+        j.taken = 0
+    }
+    j.told = .Some(c)
 }
 
 pub fn Julia.frame(mut j: Julia, _t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
     let n = j.size.count()
     if out.len() < n * 4 { return 0 }
-    let goal = if input.present {
+    let goal = if j.told is .Some(c) { c } else if input.present {
         j.angle = std.f64.atan2(j.c.im, j.c.re)
         Cx { re: input.x * 1.1 - 0.3, im: -input.y * 0.95 }
     } else {
@@ -53,7 +68,7 @@ pub fn Julia.frame(mut j: Julia, _t: f64, dt: f64, input: Input, mut out: [u8]) 
     }
     let move_by = goal.sub(j.c)
     if move_by.abs() > 1e-4 {
-        j.c = j.c.add(move_by.scale(chase(3.0, dt)))
+        j.c = j.c.add(move_by.scale(chase(if j.told.is_none() { 3.0 } else { 9.0 }, dt)))
         j.taken = 0
     } else if j.taken >= MOST_SAMPLES {
         return 0

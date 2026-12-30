@@ -46,3 +46,21 @@ test "a drag scrolls and a press does not" {
     assert m.drag_page(ui.engine.EV_MOVE, 1010i32, 0.01) == 0i32
     assert m.drag_page(ui.engine.EV_MOVE, 1400i32, 0.02) == 400i32
 }
+
+test "the small Julia set follows the pointer even while the dive is paused" {
+    let m = Model.new(900.0, 700.0, false)
+    m.show("lab/mandelbrot", "")
+    assert m.stages.len() == 2
+    for i in 0..3u64 { m.tick(i.to_f64() / 60.0) }
+    let _ = on(mut m, Msg.Pause, ui.Cmds.new<Msg>())
+    m.tick(20.0)
+    m.stages[1].fresh = 0
+    m.point(300.0, 200.0)
+    assert m.moving()
+    m.tick(40.0)
+    m.tick(40.02)
+    assert m.stages[1].fresh > 0
+    // Left alone, it comes to rest.
+    m.tick(60.0)
+    assert !m.moving() || m.stages[1].left > 0
+}

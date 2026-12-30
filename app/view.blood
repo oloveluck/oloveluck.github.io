@@ -219,13 +219,26 @@ priv fn pager(m: Model, mut v: ui.View<Msg>, i: u64) {
     })
 }
 
+/// The small Julia set in the corner of the Mandelbrot set.
+priv fn inset(m: Model, mut v: ui.View<Msg>) {
+    let (w, h) = m.inset_size()
+    let edge = v.style(ui.Style { border_w: 1.0, border: .Some(ui.Color.from_rgb(0x4a5055u32, 1.0)), clip_children: true })
+    v.stack("inset", ui.Box { w: pt(w), h: pt(h), style: edge }, |mut v| {
+        v.describe_label("Julia set of the point under the pointer")
+        stage(m, mut v, 1)
+    })
+}
+
 /// One piece filling the window, with its words and controls over it.
 priv fn exhibit(m: Model, mut v: ui.View<Msg>, i: u64) {
     grabbable(m, mut v)
     let top = plate(m, mut v)
     v.col("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), justify: .SpaceBetween }, |mut v| {
-        v.row("top", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(14.0, 4.0), style: top }, |mut v| {
-            link(m, mut v, "back", "← lab", TEXT, TEXT_SIZE, Msg.Go(Place.Gallery))
+        v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }, |mut v| {
+            v.row("home", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(14.0, 4.0), style: top }, |mut v| {
+                link(m, mut v, "back", "← lab", TEXT, TEXT_SIZE, Msg.Go(Place.Gallery))
+            })
+            if m.stages.len() > 1 { inset(m, mut v) }
         })
         if m.narrow() {
             v.col("bottom", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {

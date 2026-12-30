@@ -30,6 +30,8 @@ pub fn Piece.open(name: str, width: f64, height: f64, density: f64) -> Option<Pi
         "gasket" => .Some(Piece.Gasket(Gasket.new(w, h, density))),
         "hopf" => .Some(Piece.Hopf(Hopf.new(w, h))),
         "julia" => .Some(Piece.Julia(Julia.new(w, h, density))),
+        // A small one, to lie over the Mandelbrot set.
+        "julia inset" => .Some(Piece.Julia(Julia.within(w, h, density, 110000.0))),
         "knot" => .Some(Piece.Knot(Knot.new(w, h))),
         "lorenz" => .Some(Piece.Lorenz(Lorenz.new(w, h))),
         "mandelbrot" => .Some(Piece.Mandelbrot(Mandelbrot.new(w, h, density))),
@@ -81,4 +83,17 @@ pub fn Piece.layers(p: Piece) -> Vec<Layer> {
 /// The picture that the last frame's pixels belong to.
 pub fn Piece.picture(p: Piece) -> u32 {
     match p { .Mandelbrot(x) => x.picture, _ => 0u32 }
+}
+
+/// The `c` of the plane under the pointer, for a piece that shows that plane.
+pub fn Piece.under(p: Piece, input: Input) -> Option<Cx> {
+    match p { .Mandelbrot(x) => .Some(x.under(input)), _ => .None }
+}
+
+/// Tells a Julia set which `c` to show; does nothing to any other piece.
+pub fn Piece.follow(move p: Piece, c: Cx) -> Piece {
+    match move p {
+        .Julia(x) => { x.follow(c); Piece.Julia(move x) }
+        other => move other,
+    }
 }

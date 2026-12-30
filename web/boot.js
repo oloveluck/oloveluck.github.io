@@ -57,7 +57,10 @@ function connect(blood, text) {
       const bytes = width * height * 4
       slot = { canvas, bytes, at: blood.blood_alloc(bytes, 16) >>> 0, ctx: canvas.getContext('2d'), pictures: [] }
       slots.set(id, slot)
-      surface.prepend(canvas)
+      // Later slots lie over earlier ones, and all of them under the host's own canvases.
+      const below = Math.max(...[...slots.keys()].filter((key) => key < id))
+      if (slots.has(below)) slots.get(below).canvas.after(canvas)
+      else surface.prepend(canvas)
     }
     const [cx, cy, cw, ch] = clip
     const inset = [cy - y, x + w - cx - cw, y + h - cy - ch, cx - x].map((v) => `${Math.max(0, v)}px`)
