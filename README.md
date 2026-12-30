@@ -2,9 +2,10 @@ https://oloveluck.github.io
 
 Written in [Blood](https://blood-lang.org), version 0.0.28.
 
-- `blood/` is the maths behind every animation, compiled to one WebAssembly module.
-- `site/` is the program that writes the pages, `llms.txt` and the sitemap.
-- `web/` holds the JavaScript that puts the maths on a canvas, the styles, and the text of the home page and `llms.txt`.
+- `blood/` is the maths behind every animation, and the catalog that describes the pieces.
+- `app/` is the interface, drawn with Blood's `ui` and compiled with the maths to one WebAssembly module.
+- `site/` is the program that writes each page's HTML, the markdown behind it, `llms.txt` and the sitemap.
+- `web/` holds the text of the home page and `llms.txt`, and `boot.js`, which starts the app.
 - `opinions/` holds the posts. Add a markdown file with a `title` and a `date` to publish one.
 
-`blood test` runs the tests and `./build.sh` writes the site to `dist/`. Pushing to `main` deploys it.
+`blood test` runs the tests. `BLOOD_SOURCE=<checkout of Blood v0.0.28> ./build.sh` writes the site to `dist/`; the checkout supplies the browser host that Blood's `ui` runs on. Pushing to `main` deploys it.
