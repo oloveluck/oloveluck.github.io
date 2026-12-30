@@ -173,6 +173,9 @@ test "late frames thin a moving picture, and a resting one ends up whole" {
     assert pace.skips(0) != pace.skips(1)
     pace.next(0.05, false)
     assert !pace.skips(0) && !pace.skips(1)
+    // Once frames come on time again, so do whole pictures.
+    for _ in 0..200 { pace.next(0.016, true) }
+    assert !pace.skips(0) && !pace.skips(1)
 }
 
 test "every piece opens, fills a frame, and refuses a short buffer" {

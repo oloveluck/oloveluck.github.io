@@ -129,15 +129,37 @@ pub fn hue(c: f64, s: f64) -> Rgb {
     }
 }
 
-/// Notices when frames keep coming late, and from then on has a moving picture drawn in
-/// alternate rows. A picture at rest is always drawn whole.
+/// Notices when frames keep coming late, and has a moving picture drawn in alternate rows
+/// until they stop. Every return to whole pictures that fails doubles the wait for the next.
+/// A picture at rest is always drawn whole.
 @derive(Copy)
-pub struct Pace { priv late: u64 = 0, priv odd: u64 = 0, priv part: bool = false }
+pub struct Pace {
+    priv late: u64 = 0
+    priv odd: u64 = 0
+    priv thin: bool = false
+    priv part: bool = false
+    priv good: u64 = 0
+    priv wait: u64 = 120
+}
 
 pub fn Pace.next(mut p: Pace, dt: f64, moving: bool) {
-    if dt > 0.021 { p.late += 1 }
+    let slow = dt > 0.021
+    if p.thin {
+        p.good = if slow { p.good.saturating_sub(4) } else { p.good + 1 }
+        if p.good > p.wait {
+            p.thin = false
+            p.late = 0
+            p.wait = std.num.min(p.wait * 2, 7200u64)
+        }
+    } else {
+        p.late = if slow { p.late + 2 } else { p.late.saturating_sub(1) }
+        if p.late > 20 {
+            p.thin = true
+            p.good = 0
+        }
+    }
     p.odd = 1 - p.odd
-    p.part = moving && p.late > 12
+    p.part = moving && p.thin
 }
 
 @inline
