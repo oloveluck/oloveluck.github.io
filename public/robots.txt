@@ -1,0 +1,5 @@
+# Humans, crawlers and agents are all welcome.
+# About Owen, in plain text: https://oloveluck.github.io/llms.txt
+
+User-agent: *
+Allow: /
