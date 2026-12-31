@@ -439,8 +439,11 @@ priv fn gets_away(c: Cx, steps: u64) -> bool {
 
 test "what is filled in as inside really is" {
     // Each lies among many small parts of the set, whose cycles are easily taken for longer ones.
-    for corner in [(17, -0.5493093948364347, 0.5511398468017497), (15, -0.5494114990234458, 0.5511049804687431), (9, -0.6390214843750037, -0.3816601562500104)] {
-        let size = std.f64.exp2(-corner.0.to_f64())
+    let corners: [(f64, f64, f64); 3] = [
+        (17.0, -0.5493093948364347, 0.5511398468017497), (15.0, -0.5494114990234458, 0.5511049804687431), (9.0, -0.6390214843750037, -0.3816601562500104),
+    ]
+    for corner in corners {
+        let size = std.f64.exp2(-corner.0)
         let pixel = size / 64.0
         let on = Lattice { left: corner.1 - 1.5 * pixel, top: corner.2 + 4.0 * size + 1.5 * pixel, pixel, exponent: 0.0 }
         let ends = trace(on, [at for at in 0..TILE_WIDE * TILE_WIDE], 100000, AFFORDED * 12).ends
