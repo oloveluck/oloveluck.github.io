@@ -619,11 +619,14 @@ priv fn Reference.drift(r: Reference, p: Place, cycle: Cycle) -> Drift {
     Drift { z, pull: nudge.ac.add(nudge.aa.mul(z)), bend: nudge.aa.abs() }
 }
 
-/// Whether a cycle is surely there. Newton's last step, times how fast the pull changes along it, must
-/// be small beside the slope it divided by (Kantorovich's theorem, which asks for a half; this asks
-/// for a tenth). Rounding alone never passes this.
+/// Whether a cycle is surely there and surely pulls points in. Newton's last step, times how fast
+/// the pull changes along it, is how far off the pull may be; that must be small beside what the
+/// pull lacks to one, which also makes the step small enough for Kantorovich's theorem. A step
+/// counts for no less than the rounding of a whole trip round the cycle, so rounding alone never
+/// passes this, nor does a cycle that only just drives points away.
 priv fn proven(cycle: Cycle, drift: Drift) -> bool {
-    cycle.slack * drift.bend < 0.1 * std.f64.min(1.0, cycle.pull.sub(Cx { re: 1.0 }).abs())
+    let slack = std.f64.max(cycle.slack, 2e-16 * cycle.period.to_f64())
+    slack * drift.bend < 0.1 * (1.0 - cycle.pull.abs())
 }
 
 /// How many pixels around a point that falls into `cycle` are sure to do so too. The pull maps their
