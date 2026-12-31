@@ -27,6 +27,8 @@ priv const TURN_COST: u64 = 6
 priv const WALK_COST: u64 = 4
 /// How many times as many steps the last look for the inside takes.
 priv const LONGER: u64 = 16
+/// How many points in a row may turn out not to be inside before the search for more ends.
+priv const MISSES: u64 = 48
 priv const HUGE: f64 = 1e90
 
 /// What to do to a difference `w` and an offset `d` to skip some steps: `a w + b d`, as long as
@@ -134,6 +136,12 @@ priv struct Loose {
     slope: Cx = Cx {}
     unit: f64
     n: u64 = 0
+}
+
+/// How fast a point moves with its pixel, squared.
+priv fn Loose.stir(l: Loose) -> f64 {
+    let size = l.slope.norm()
+    if size < 1e300 { size } else { 1e300 }
 }
 
 priv enum Fate { Out(Escape), In, Free(Loose), Unsure }
@@ -509,8 +517,9 @@ priv fn Reference.returning(r: Reference, p: Place, start: Cx, period: u64) -> A
         if !(size > 1e-20) || !(size < 1e200) || end.z.abs() > 30.0 { return Answer { spent } }
         let step = Cx { re: (off.re * by.re + off.im * by.im) / size, im: (off.im * by.re - off.re * by.im) / size }
         z = z.sub(step)
-        // On small copies of the set rounding is all that is left of a step long before that.
-        let settled = step.abs() <= 1e-9 * z.abs() + 1e-300 || step.abs() <= 1e-4 * z.abs() && step.abs() > before / 2.0
+        // It goes on until rounding is all that is left of a step, wherever that is: the proof that a
+        // cycle is there asks for the last step to be as small as it gets.
+        let settled = step.abs() <= 1e-13 * z.abs() + 1e-300 || step.abs() <= 1e-4 * z.abs() && step.abs() > before / 2.0
         if settled {
             return Answer { cycle: .Some(Cycle { z, period, pull: end.grown, slack: step.abs() }), spent }
         }
@@ -755,14 +764,20 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
     let unit = on.pixel * scale
     let count = left.len()
     let stride: u64 = if count % 7919 == 0 { 7907 } else { 7919 }
+    // Inside the set a point hardly moves when its pixel does, so those that move least are asked
+    // first, turn about with any at all in case that says little here. Once enough in a row are
+    // not inside, the rest are not worth asking.
+    let order: Vec<Loose> = [l for l in left]
+    order.sort_by({ (a: Loose, b: Loose) -> std.Ordering => a.stir().cmp(b.stir()) })
+    let misses: u64 = 0
     let open: Vec<bool> = Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false)
     for l in left { open[l.at] = true }
     let spent: u64 = 0
     let next: u64 = 0
     let tried: u64 = 0
-    while spent < afford && (next < hints.len() || tried < count) {
+    while spent < afford && (next < hints.len() || tried < 2 * count && misses < MISSES) {
         let hint: Option<Hint> = if next < hints.len() { .Some(hints[next]) } else { .None }
-        let at = if hint is .Some(h) { h.at } else { left[(tried * stride) % count].at }
+        let at = if hint is .Some(h) { h.at } else if tried % 2 == 0 { order[tried / 2].at } else { left[(tried / 2 * stride) % count].at }
         if hint.is_some() { next += 1 } else { tried += 1 }
         if sure[at] || !open[at] { continue }
         let d = on.offset(at).scale(scale)
@@ -771,6 +786,7 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
         spent += answer.spent
         let .Some(any) = answer.cycle else {
             open[at] = false
+            if hint.is_none() { misses += 1 }
             continue
         }
         // A bulb's cycle goes round its parent's several times.
@@ -781,8 +797,10 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
         spent += cycle.period
         if !proven(cycle, drift) {
             open[at] = false
+            if hint.is_none() { misses += 1 }
             continue
         }
+        misses = 0
         sure[at] = true
         // All but the smallest parts are best filled all at once. Its size in pixels is about one over this.
         let change = drift.pull.abs() * unit
