@@ -16,6 +16,9 @@ priv const DEEPEST: f64 = 50000.0
 priv const WIDEST: f64 = -1.3
 /// Tiles below this level need more than ordinary numbers.
 priv const PLAIN: u64 = 30
+/// Levels between the wider pictures kept behind the view, and how many of those there are.
+priv const RUNG: u64 = 3
+priv const RUNGS: u64 = 8
 /// Seconds the browser takes to fade a tile in.
 priv const ARRIVAL: f64 = 0.6
 /// Seconds without a hand before the view counts as still.
@@ -147,7 +150,7 @@ pub fn Mandelbrot.new(width: f64, height: f64, density: f64) -> Mandelbrot {
     let m = Mandelbrot {
         half_w: 0.5 * width / short, half_h: 0.5 * height / short, short: short * density,
         re: fixed_shift(none, WHOLE_RE, 0, 4), im: fixed_shift(none, WHOLE_IM, 0, 4), zoom: WHOLE_ZOOM,
-        time: 0.0, tiles: [], room: std.f64.clamp(4.0 * pixels / 65536.0 + 210.0, 230.0, 470.0).to_u64(),
+        time: 0.0, tiles: [], room: std.f64.clamp(4.0 * pixels / 65536.0 + 250.0, 270.0, 510.0).to_u64(),
         wants: [], placed: [], round: 0, changed: true, ready: 0.0,
         ref_re: [], ref_im: [], ref_id: 0, ref_level: 0, hard: false,
         aim_re: [], aim_im: [], loose: false, aim_level: 0, dive: 0,
@@ -277,6 +280,11 @@ priv fn Mandelbrot.want(mut m: Mandelbrot, level: u64, c: Cell, rank: f64, polis
     match found { .Some(i) => if m.tiles[i].shown { .Some(i) } else { .None }, .None => .None }
 }
 
+/// The levels of the wider pictures kept behind a view at `level`, the nearest few and the widest.
+priv fn rungs(level: u64) -> Vec<u64> {
+    [rung for rung in 0..level if rung % RUNG == 0 && (rung == 0 || rung + 4 < level && rung + RUNG * RUNGS > level)]
+}
+
 /// Works out which tiles to show for the view as it is now, and which to ask for.
 priv fn Mandelbrot.arrange(mut m: Mandelbrot) {
     m.changed = false
@@ -295,6 +303,14 @@ priv fn Mandelbrot.arrange(mut m: Mandelbrot) {
         for c in m.cells(level - up, middle, reach_x * 1.3, reach_y * 1.3) {
             let from = Cx { re: c.x + half, im: c.y + half }.sub(m.focus).abs()
             let _ = m.want(level - up, c, from + if up == 2 { 50.0 } else { 0.0 }, false)
+        }
+    }
+    // Zooming out can be quicker than any drawing, so wider pictures are kept at hand, each good for
+    // `RUNG` levels until the next.
+    for rung in rungs(level) {
+        let up = (level - rung).to_f64()
+        for c in m.cells(rung, middle, reach_x * std.f64.exp2(RUNG.to_f64()), reach_y * std.f64.exp2(RUNG.to_f64())) {
+            let _ = m.want(rung, c, 60.0 + up, false)
         }
     }
     let here: u64 = 0
@@ -330,7 +346,7 @@ priv fn Mandelbrot.arrange(mut m: Mandelbrot) {
             if up > 0 {
                 for i in 0..m.tiles.len() {
                     let finer = m.tiles[i].level
-                    if finer > level && finer <= level + 1 && m.tiles[i].shown { show[i] = true }
+                    if finer > level && finer <= level + 2 && m.tiles[i].shown { show[i] = true }
                 }
             }
             break

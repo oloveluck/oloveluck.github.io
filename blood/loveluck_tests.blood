@@ -242,6 +242,21 @@ test "a part of the set that takes thousands of steps to come round is filled up
     }
 }
 
+test "zooming out faster than anything can be drawn never leaves a gap" {
+    let m = Mandelbrot.new(320.0, 200.0, 1.0)
+    serve(mut m, 400)
+    for _ in 0..90 {
+        m.step(DT, Input { x: 0.1, y: 0.1, present: true, wheel: 0.3 })
+        serve(mut m, 400)
+    }
+    assert m.zoom > 12.0
+    for _ in 0..90 {
+        m.step(DT, Input { x: 0.1, y: 0.1, present: true, wheel: -0.6 })
+        assert covered(m)
+    }
+    assert m.zoom < 1.0
+}
+
 test "a tile that could not be told is tried again, and never hides a better one" {
     let m = Mandelbrot.new(160.0, 120.0, 1.0)
     serve(mut m, 400)
