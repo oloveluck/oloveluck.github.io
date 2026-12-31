@@ -497,12 +497,11 @@ priv fn Lattice.offset(l: Lattice, at: u64) -> Cx {
 }
 
 /// Goes `steps` round from `start`, near zero, for the point `c`, which is `d` from the reference.
-/// Returns where that ends and how much a nudge to the start has grown. Without `lows` it leaps
-/// where it can; with, it notes each step that comes nearer zero than all before.
-priv fn Reference.walk(r: Reference, start: Cx, c: Cx, d: Cx, steps: u64, mut lows: Option<Vec<u64>>) -> (Cx, Cx) {
+/// Returns where that ends and how much a nudge to the start has grown. It leaps where it
+/// can, unless it is `noting` in `lows` each step that comes nearer zero than all before.
+priv fn Reference.walk(r: Reference, start: Cx, c: Cx, d: Cx, steps: u64, noting: bool, mut lows: Vec<u64>) -> (Cx, Cx) {
     let grown = Cx { re: 1.0 }
     let least = 1e9
-    let noting = lows is .Some(_)
     let last = r.orbit.len().saturating_sub(1)
     let rows = r.rows.len()
     let z = start
@@ -554,7 +553,7 @@ priv fn Reference.walk(r: Reference, start: Cx, c: Cx, d: Cx, steps: u64, mut lo
         if size > FAR { break }
         if noting && size < least {
             least = size
-            if lows is .Some(mut list) { list.push(n) }
+            lows.push(n)
         }
     }
     (z, grown)
@@ -564,9 +563,9 @@ priv fn Reference.walk(r: Reference, start: Cx, c: Cx, d: Cx, steps: u64, mut lo
 /// it grows on the way: under 1, everything around falls into that cycle.
 priv fn Reference.cycle(r: Reference, start: Cx, c: Cx, d: Cx, period: u64, mut spent: u64) -> Option<(Cx, Cx)> {
     let z = start
-    let none: Option<Vec<u64>> = .None
+    let none: Vec<u64> = []
     for _ in 0..12 {
-        let (end, grown) = r.walk(z, c, d, period, mut none)
+        let (end, grown) = r.walk(z, c, d, period, false, mut none)
         spent += period
         let off = end.sub(z)
         let by = grown.sub(Cx { re: 1.0 })
@@ -600,11 +599,11 @@ priv fn fill_inside(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: 
         let d = on.offset(l.at).scale(scale)
         let found: Option<(Cx, Cx)> = .None
         let period: u64 = 0
-        let none: Option<Vec<u64>> = .None
+        let none: Vec<u64> = []
         // The cycle its neighbors fall into, most likely. The last one that worked comes last.
         for back in 0..std.num.min(3, known.len()) {
             let p = known[known.len() - 1 - back]
-            let (start, _) = r.walk(Cx {}, l.c, d, p, mut none)
+            let (start, _) = r.walk(Cx {}, l.c, d, p, false, mut none)
             spent += p
             if r.cycle(start, l.c, d, p, mut spent) is .Some(hit) {
                 if hit.1.abs() < 1.0 {
@@ -616,13 +615,12 @@ priv fn fill_inside(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: 
         }
         if found.is_none() && (missed < 40 || missed % 8 == 0) {
             // The length of its cycle is one of the steps that came nearest zero so far.
-            let lows: Option<Vec<u64>> = .Some([])
-            let _ = r.walk(Cx {}, l.c, d, cap, mut lows)
+            let lows: Vec<u64> = []
+            let _ = r.walk(Cx {}, l.c, d, cap, true, mut lows)
             spent += cap
-            let list = lows ?? []
-            for p in list {
+            for p in lows {
                 if known.contains(p) { continue }
-                let (start, _) = r.walk(Cx {}, l.c, d, p, mut none)
+                let (start, _) = r.walk(Cx {}, l.c, d, p, false, mut none)
                 spent += p
                 let .Some(hit) = r.cycle(start, l.c, d, p, mut spent) else { continue }
                 if hit.1.abs() < 1.0 {
