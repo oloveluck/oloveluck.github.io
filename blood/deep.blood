@@ -532,7 +532,7 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
         let p = Place { c: l.c, d: on.offset(l.at).scale(scale) }
         // Most likely the cycle its neighbors fall into. Else its length is one of the steps that
         // came nearest zero.
-        let answer = r.first_cycle(p, [q for q in periods.iter().take(3)])
+        let answer = r.first_cycle(p, [periods[i] for i in 0..std.num.min(3, periods.len())])
         spent += answer.spent
         if answer.cycle.is_none() && (missed < 40 || missed % 8 == 0) {
             answer = r.first_cycle(p, r.lows(p, cap))
@@ -543,13 +543,19 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
             continue
         }
         missed = 0
-        if !periods.contains(cycle.period) { periods.insert(0, cycle.period) }
+        periods = joined([cycle.period], [q for q in periods if q != cycle.period])
         let (reach, took) = r.reach(p, cycle, l.unit)
         spent += took
         for at in disc(l.at, reach) { sure[at] = true }
         sure[l.at] = true
     }
     (Inside { sure: move sure, periods: move periods }, spent)
+}
+
+priv fn joined<T: Copy>(a: [T], b: [T]) -> Vec<T> {
+    let both = [x for x in a]
+    for x in b { both.push(x) }
+    both
 }
 
 /// Goes on with points, `out` on their own and `near` close to zero, until each gets away or has
@@ -589,16 +595,16 @@ priv fn Reference.lap(r: Reference, on: Lattice, home: f64, move out: Vec<Loose>
 priv fn Reference.settle(r: Reference, on: Lattice, home: f64, move out: Vec<Loose>, move near: Vec<Loose>, cap: u64, limit: u64, afford: u64, move known: Inside) -> Lap {
     let lap = r.lap(on, home, move out, move near, cap, limit)
     if lap.left.len() + lap.back.len() == 0 { return lap }
-    let all = lap.left.concat(lap.back)
+    let all = joined(lap.left, lap.back)
     let (inside, looked) = r.explore(on, all, cap, (lap.spent / 4 + 200_000) / WALK_COST, move known)
     let spent = lap.spent + WALK_COST * looked
     let left = [l for l in lap.left if !inside.sure[l.at]]
     let stuck = [l for l in lap.back if !inside.sure[l.at]]
     if left.len() + stuck.len() == 0 || cap >= limit || 3 * spent > afford {
-        return Lap { told: [t for t in lap.told], left: left.concat(stuck), back: [], spent }
+        return Lap { told: [t for t in lap.told], left: joined(left, stuck), back: [], spent }
     }
     let rest = r.settle(on, home, move left, move stuck, std.num.min(limit, cap * 2), limit, afford - spent, move inside)
-    Lap { told: lap.told.concat(rest.told), left: [l for l in rest.left], back: [], spent: spent + rest.spent }
+    Lap { told: joined(lap.told, rest.told), left: [l for l in rest.left], back: [], spent: spent + rest.spent }
 }
 
 /// How `count` points end, and the steps the harder ones took.
