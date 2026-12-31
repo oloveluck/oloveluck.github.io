@@ -5,6 +5,10 @@
 namespace loveluck
 
 priv const FAR: f64 = 1000.0
+/// How fast a point may move per pixel before it is sure to be edge. As long as a point stays small
+/// all around, out to some distance, it cannot move faster than about 8 over that distance (Cauchy's
+/// estimate), so this fast the set is within a few hundredths of a pixel, however it ends.
+priv const STEEP: f64 = 200.0
 /// Relative error a leap may make.
 priv const SLACK: f64 = 6e-8
 /// Beyond this difference (squared), a pixel goes on alone with ordinary numbers.
@@ -142,6 +146,9 @@ priv struct Told { at: u64, end: Escape }
 /// is drawn as edge.
 priv fn unsure() -> Escape { Escape { out: true, count: 0.0, light: 1.0, away: 0.0 } }
 
+/// A point that moves by `grown` per pixel after `n` steps, too fast to be anything but edge.
+priv fn edge(n: u64, grown: f64) -> Escape { Escape { out: true, count: n.to_f64(), light: 1.0, away: 1.0 / grown } }
+
 /// The smooth step count, light and distance of a point that has escaped to `z`, given how fast
 /// `z` moves per pixel.
 @inline
@@ -237,6 +244,8 @@ priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponen
         let size = z.re * z.re + z.im * z.im
         let off = step.re * step.re + step.im * step.im
         if size > FAR { return (Fate.Out(escaped(n.to_f64(), z, p.scale(s))), turn) }
+        let grown = p.abs() * s
+        if grown > STEEP { return (Fate.Out(edge(n, grown)), turn) }
         if off > ALONE {
             return (Fate.Free(Loose { z, slope: p.scale(s), n, ..l }), turn)
         }
@@ -266,6 +275,7 @@ priv fn linger(work: [Loose], limit: u64, home: f64) -> Lap {
     let next: u64 = 0
     let zero = std.simd.f64x2.splat(0.0)
     let bail = std.simd.f64x2.splat(FAR)
+    let steep = std.simd.f64x2.splat(STEEP * STEEP)
     let (x, y, px, py, cx, cy, u) = (zero, zero, zero, zero, zero, zero, zero)
     let inner = std.simd.f64x2.splat(home)
     let spent: u64 = 0
@@ -313,13 +323,15 @@ priv fn linger(work: [Loose], limit: u64, home: f64) -> Lap {
         let took: u64 = 0
         let gone: u32 = 0u32
         let near_home: u32 = 0u32
+        let sharp: u32 = 0u32
         while took < most {
             let xx = x * x
             let yy = y * y
             let size = xx + yy
             gone = (bail < size).bitmask()
             near_home = (size < inner).bitmask()
-            if (gone | near_home) != 0u32 { break }
+            sharp = (steep < px * px + py * py).bitmask()
+            if (gone | near_home | sharp) != 0u32 { break }
             let x2 = x + x
             let y2 = y + y
             let next_px = x2 * px - y2 * py + u
@@ -339,6 +351,8 @@ priv fn linger(work: [Loose], limit: u64, home: f64) -> Lap {
             }
             if (gone >> bit) & 1u32 == 1u32 {
                 told.push(Told { at: l.at, end: escaped(l.n.to_f64(), l.z, l.slope) })
+            } else if (sharp >> bit) & 1u32 == 1u32 {
+                told.push(Told { at: l.at, end: edge(l.n, l.slope.abs()) })
             } else if (near_home >> bit) & 1u32 == 1u32 {
                 back.push(l)
             } else if ns[i] >= limit {
