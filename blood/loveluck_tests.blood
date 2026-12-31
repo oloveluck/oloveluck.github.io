@@ -223,7 +223,7 @@ test "a tile where everything takes thousands of steps is still told" {
 test "a tile that could not be told is tried again, and never hides a better one" {
     let m = Mandelbrot.new(160.0, 120.0, 1.0)
     serve(mut m, 400)
-    for _ in 0..10 { m.step(DT, Input { x: 0.1, y: 0.1, present: true, wheel: 0.2 }) }
+    for _ in 0..60 { m.step(DT, Input { x: 0.1, y: 0.1, present: true, wheel: 0.2 }) }
     let first: u64 = 0
     let later: u64 = 0
     for _ in 0..400 {
@@ -231,8 +231,13 @@ test "a tile that could not be told is tried again, and never hides a better one
         if job.work.afford == AFFORDED { first += 1 } else { later += 1 }
         m.done(job.id, TileNews { unsure: TILE_WIDE * TILE_WIDE, slow: 1.0, edge: .None })
     }
-    // Each three times and no more, with more to spend each time.
-    assert first > 0 && later == 2 * first && m.wants.len() == 0
+    // Those on show three times and no more, with more to spend each time; the rest just once.
+    let kept: u64 = 0
+    for t in m.tiles {
+        assert t.tries == 1 || t.tries == 3
+        if t.tries == 3 { kept += 1 }
+    }
+    assert first > kept && kept > 0 && later == 2 * kept && m.wants.len() == 0
     assert covered(m)
     for l in m.layers() { assert !m.tiles[l.picture.to_u64()].poor }
     for _ in 0..60 { m.step(DT, Input {}) }
