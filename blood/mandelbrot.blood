@@ -490,9 +490,8 @@ priv fn Mandelbrot.headway(m: Mandelbrot, about: Cx) -> f64 {
     std.f64.max(0.0, finest + 7.0 - m.level().to_f64())
 }
 
-/// Away from the set's edge there is only one flat color, however deep. So a zoom that is about to
-/// leave the edge behind is moved toward it a little; one with some edge close by is left alone.
-priv fn Mandelbrot.lean(mut m: Mandelbrot, about: Cx, octaves: f64) {
+/// The way from `about` to the best edge of the set in reach, if any.
+priv fn Mandelbrot.to_edge(m: Mandelbrot, about: Cx) -> Option<Cx> {
     let level = m.level()
     let (e, f) = m.half()
     let best = Cx {}
@@ -508,9 +507,17 @@ priv fn Mandelbrot.lean(mut m: Mandelbrot, about: Cx, octaves: f64) {
             best = to
         }
     }
-    let far = best.abs()
-    if far <= CLOSE_BY || far > 4.0 { return }
-    m.pan(best.scale((1.0 - CLOSE_BY / far) * (1.0 - std.f64.exp(-2.0 * octaves))))
+    if least == 1e9 || best.abs() > 4.0 { return .None }
+    .Some(best)
+}
+
+/// Away from the set's edge there is only one flat color, however deep. So a zoom that is about to
+/// leave the edge behind is moved toward it a little; one with some edge close by is left alone.
+priv fn Mandelbrot.lean(mut m: Mandelbrot, about: Cx, octaves: f64) {
+    let .Some(to) = m.to_edge(about) else { return }
+    let far = to.abs()
+    if far <= CLOSE_BY { return }
+    m.pan(to.scale((1.0 - CLOSE_BY / far) * (1.0 - std.f64.exp(-2.0 * octaves))))
 }
 
 priv fn Mandelbrot.steer(mut m: Mandelbrot, dt: f64, input: Input) {
@@ -605,6 +612,15 @@ priv fn Mandelbrot.glide(mut m: Mandelbrot, dt: f64) {
     }
     let by = DIVE * m.speed * dt
     if by < 1e-7 { return }
+    if m.loose && m.to_edge(at) is .Some(to) {
+        if to.abs() > 0.05 {
+            // A tap beside the edge finds its way there.
+            at = at.add(to.scale(1.0 - std.f64.exp(-2.5 * by)))
+            let (re, im) = m.point(at)
+            m.aim_re = move re
+            m.aim_im = move im
+        }
+    }
     // The aim drifts to the middle while everything else rushes past it.
     m.dolly(by, at)
     m.pan(at.scale(1.0 - std.f64.exp(-0.45 * m.speed * dt)))

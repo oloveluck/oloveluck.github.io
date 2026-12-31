@@ -192,26 +192,40 @@ test "a hand on the Mandelbrot set moves it exactly, and there is no bottom" {
     assert !m.unsettled() && covered(m)
 }
 
-test "scrolling in beside the set's edge does not lose it" {
-    let m = Mandelbrot.new(160.0, 120.0, 1.0)
+/// Draws what the piece asks for, as if one point were all the edge the set has.
+priv fn serve_edge(mut m: Mandelbrot, re: [u32], im: [u32], most: u64) {
+    for _ in 0..most {
+        let .Some(job) = m.claim() else { return }
+        let i = job.id.to_u64()
+        let e = m.tiles[i].level
+        let (x, y) = (fixed_gap(re, m.tiles[i].re, e), fixed_gap(im, m.tiles[i].im, e))
+        let inside = x >= 0.0 && x < 4.0 && y >= 0.0 && y < 4.0
+        m.done(job.id, TileNews { late: 0, unsure: 0, slow: 1.0, edge: if inside { .Some(Cx { re: x * 64.0, im: 256.0 - y * 64.0 }) } else { .None } })
+    }
+}
+
+test "zooming or diving beside the set's edge does not lose it" {
     let d = DIVES[2]
     let re: Vec<u32> = [d.re[i] for i in 0..10u64]
     let im: Vec<u32> = [d.im[i] for i in 0..10u64]
-    for turn in 0..300u64 {
-        if turn > 0 { m.step(DT, Input { x: 0.1, y: 0.2, present: true, wheel: 0.5 }) }
-        // As if one point were all the edge there is.
-        for _ in 0..400 {
-            let .Some(job) = m.claim() else { break }
-            let i = job.id.to_u64()
-            let e = m.tiles[i].level
-            let (x, y) = (fixed_gap(re, m.tiles[i].re, e), fixed_gap(im, m.tiles[i].im, e))
-            let inside = x >= 0.0 && x < 4.0 && y >= 0.0 && y < 4.0
-            m.done(job.id, TileNews { late: 0, unsure: 0, slow: 1.0, edge: if inside { .Some(Cx { re: x * 64.0, im: 256.0 - y * 64.0 }) } else { .None } })
-        }
+    let m = Mandelbrot.new(160.0, 120.0, 1.0)
+    serve_edge(mut m, re, im, 400)
+    for _ in 0..300 {
+        m.step(DT, Input { x: 0.1, y: 0.2, present: true, wheel: 0.5 })
+        serve_edge(mut m, re, im, 400)
     }
     assert m.zoom > 140.0
     let at = m.place(re, im)
     assert std.f64.abs(at.re) < 2.0 * m.half_w && std.f64.abs(at.im) < 2.0 * m.half_h
+    let tapped = Mandelbrot.new(160.0, 120.0, 1.0)
+    serve_edge(mut tapped, re, im, 400)
+    for i in 0..3000u64 {
+        tapped.step(DT, Input { x: 0.3, y: 0.3, held: i == 0, present: i < 2 })
+        serve_edge(mut tapped, re, im, 400)
+    }
+    assert tapped.loose && tapped.zoom > 12.0
+    let at = tapped.place(re, im)
+    assert std.f64.abs(at.re) < 2.0 * tapped.half_w && std.f64.abs(at.im) < 2.0 * tapped.half_h
 }
 
 test "long numbers add, multiply and measure" {
