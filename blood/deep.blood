@@ -736,9 +736,9 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
         let drift = r.drift(p, cycle)
         spent += cycle.period
         sure[at] = true
-        // A part of any size is best filled all at once. Its size in pixels is about one over this.
+        // All but the smallest parts are best filled all at once. Its size in pixels is about one over this.
         let change = drift.pull.abs() * unit
-        if change < 1.0 / 6.0 && change > 1e-7 {
+        if change < 0.6 && change > 1e-7 {
             let (outline, took) = r.outline(d, cycle, drift, unit)
             spent += took
             if outline is .Some(terms) {
