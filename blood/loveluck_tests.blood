@@ -238,6 +238,15 @@ test "a tile that could not be told is tried again, and never hides a better one
     for _ in 0..60 { m.step(DT, Input {}) }
 }
 
+test "a tile drawn better takes the place of the first without fading in" {
+    let m = Mandelbrot.new(160.0, 120.0, 1.0)
+    let .Some(job) = m.claim() else { return }
+    assert !m.shows(job.id)
+    m.done(job.id, TileNews { unsure: TILE_WIDE * TILE_WIDE / 4, slow: 1.0, edge: .None })
+    // On show, and to be drawn again.
+    assert m.shows(job.id) && m.tiles[job.id.to_u64()].redo
+}
+
 test "zooming or diving beside the set's edge does not lose it" {
     let d = DIVES[2]
     let re: Vec<u32> = [d.re[i] for i in 0..10u64]

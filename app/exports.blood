@@ -177,6 +177,15 @@ pub fn site_drawn(handle: u64, slot: u32, id: u32, unsure: f64, found: f64, x: f
     s.model.stages[i].done(id, loveluck.TileNews { unsure: unsure.to_u64(), heavy: heavy == 1.0, slow, edge })
 }
 
+/// Whether tile `id` is on show already.
+@export("site_shows")
+pub fn site_shows(handle: u64, slot: u32, id: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let i = slot.to_u64()
+    if i < s.model.stages.len() && s.model.stages[i].piece.shows(id) { 1u32 } else { 0u32 }
+}
+
 /// Zooms the page's piece by `octaves` about a point. Returns whether it has one.
 @export("site_zoom")
 pub fn site_zoom(handle: u64, octaves: f64, x: f64, y: f64) -> u32 {

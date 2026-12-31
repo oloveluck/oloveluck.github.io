@@ -434,6 +434,11 @@ pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
     .None
 }
 
+/// Whether tile `id` is on show already, so that a better picture of it can simply take its place.
+pub fn Mandelbrot.shows(m: Mandelbrot, id: u32) -> bool {
+    [t.id for t in m.tiles if t.shown].contains(id)
+}
+
 /// Hears that tile `id` is drawn, and what was learned.
 pub fn Mandelbrot.done(mut m: Mandelbrot, id: u32, news: TileNews) {
     for i in 0..m.tiles.len() {
@@ -446,7 +451,7 @@ pub fn Mandelbrot.done(mut m: Mandelbrot, id: u32, news: TileNews) {
         m.tiles[i].edge = if news.edge is .Some(p) { .Some(Cx { re: p.re / 64.0, im: 4.0 - p.im / 64.0 }) } else { .None }
         let level = m.tiles[i].level
         m.hard = m.tiles[i].again && news.heavy && !m.tiles[i].poor
-        if news.unsure > TILE_WIDE && !m.tiles[i].again { m.tiles[i].redo = true }
+        if news.unsure > TILE_WIDE * TILE_WIDE / 100 && !m.tiles[i].again { m.tiles[i].redo = true }
         if m.loose && level > m.aim_level && news.edge is .Some(p) {
             let (x, y) = (fixed_gap(m.aim_re, m.tiles[i].re, level), fixed_gap(m.aim_im, m.tiles[i].im, level))
             if x >= 0.0 && x < 4.0 && y >= 0.0 && y < 4.0 {

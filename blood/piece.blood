@@ -93,6 +93,9 @@ pub fn Piece.done(move p: Piece, id: u32, news: TileNews) -> Piece {
     }
 }
 
+/// Whether tile `id` of the piece is on show already.
+pub fn Piece.shows(p: Piece, id: u32) -> bool { match p { .Mandelbrot(x) => x.shows(id), _ => false } }
+
 /// Whether the piece has something left to do with nobody touching it and its clock stopped.
 pub fn Piece.unsettled(p: Piece) -> bool { match p { .Mandelbrot(x) => x.unsettled(), _ => false } }
 

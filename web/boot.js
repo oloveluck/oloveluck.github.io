@@ -303,7 +303,8 @@ function connect(blood, module, text) {
       },
       finish({ key, picture, news }) {
         slot.pictures[key]?.picture.close()
-        slot.pictures[key] = { picture, born: performance.now() }
+        // A better picture of what is on show takes its place; only a new one fades in.
+        slot.pictures[key] = { picture, born: blood.site_shows(handle, id, key) ? -Infinity : performance.now() }
         slot.renewed = true
         blood.site_drawn(handle, id, key, ...news)
         slot.again ??= requestAnimationFrame(() => {
