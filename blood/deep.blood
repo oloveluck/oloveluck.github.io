@@ -489,7 +489,9 @@ priv fn Reference.returning(r: Reference, p: Place, start: Cx, period: u64) -> A
         if !(size > 1e-20) || !(size < 1e200) || end.z.abs() > 30.0 { return Answer { spent } }
         let step = Cx { re: (off.re * by.re + off.im * by.im) / size, im: (off.im * by.re - off.re * by.im) / size }
         z = z.sub(step)
-        if step.abs() <= 1e-9 * z.abs() + 1e-300 {
+        // On small copies of the set rounding is all that is left of a step long before that.
+        let settled = step.abs() <= 1e-9 * z.abs() + 1e-300 || step.abs() <= 1e-4 * z.abs() && step.abs() > before / 2.0
+        if settled {
             return Answer { cycle: .Some(Cycle { z, period, pull: end.grown }), spent }
         }
         // Far off it would be another cycle's, and going nowhere it is none's.

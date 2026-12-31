@@ -78,9 +78,9 @@ pub fn Piece.step(move p: Piece, t: f64, dt: f64, input: Input, width: f64, heig
 pub fn Piece.tiled(p: Piece) -> bool { match p { .Mandelbrot(_) => true, _ => false } }
 
 /// The next tile the piece wants drawn, if any.
-pub fn Piece.claim(move p: Piece) -> (Piece, Option<TileJob>) {
+pub fn Piece.claim(move p: Piece, patient: bool) -> (Piece, Option<TileJob>) {
     match move p {
-        .Mandelbrot(x) => { let job = x.claim(); (Piece.Mandelbrot(move x), move job) }
+        .Mandelbrot(x) => { let job = x.claim(patient); (Piece.Mandelbrot(move x), move job) }
         other => (move other, .None),
     }
 }

@@ -15,6 +15,7 @@ const PORTAL_BYTES = 64
 const PATH_BYTES = 2048
 const JOB_WORDS = 10
 const TILE_WORDS = 4096 // room for the digits of a very deep tile
+const takesLong = (words) => words[11] > 4e8 // the steps a tile may take
 const MOVING_MS = 13 // aim for a moving picture to take this long
 const REST_MS = 120 // a picture that has not changed for this long gets finished properly
 const MOST_PIXELS = 4.2e6
@@ -46,6 +47,7 @@ function painters(module) {
   const sources = []
   let hands = 0
   let tiling = 0
+  let long = 0
 
   const next = () => {
     while (idle.length) {
@@ -58,9 +60,11 @@ function painters(module) {
     // One hand stays free, so a picture that follows the pointer never waits for tiles.
     while (idle.length && tiling < Math.max(1, hands - 1)) {
       let words, source
-      for (source of sources) if ((words = source.claim())) break
+      // Nor may tiles that take seconds keep more than half of them.
+      for (source of sources) if ((words = source.claim(long < Math.max(1, hands / 2 - 1)))) break
       if (!words) return
       tiling++
+      if (takesLong(words)) long++
       idle.pop()({ words, source })
     }
   }
@@ -94,6 +98,7 @@ function painters(module) {
       idle.push(take)
       if (was.words) {
         tiling--
+        if (takesLong(was.words)) long--
         tiled(was, data)
         return next()
       }
@@ -124,6 +129,7 @@ function painters(module) {
           const data = await drawTile(blood, task.words)
           idle.push(take)
           tiling--
+          if (takesLong(task.words)) long--
           tiled(task, data)
           return next()
         }
@@ -298,8 +304,8 @@ function connect(blood, module, text) {
       picture.close()
     }
     slot.source = {
-      claim() {
-        const n = blood.site_claim(handle, id, order, TILE_WORDS) >>> 0
+      claim(patient) {
+        const n = blood.site_claim(handle, id, patient, order, TILE_WORDS) >>> 0
         return n ? new Float64Array(blood.memory.buffer, order, n).slice() : null
       },
       finish({ key, picture, news }) {

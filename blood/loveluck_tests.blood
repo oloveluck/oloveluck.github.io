@@ -121,7 +121,7 @@ test "the quick logarithm is close to the real one" {
 /// Draws everything the piece asks for, or pretends to.
 priv fn serve(mut m: Mandelbrot, most: u64) {
     for _ in 0..most {
-        let .Some(job) = m.claim() else { return }
+        let .Some(job) = m.claim(true) else { return }
         m.done(job.id, TileNews { unsure: 0, slow: 1.0, edge: .None })
     }
 }
@@ -197,7 +197,7 @@ test "a hand on the Mandelbrot set moves it exactly, and there is no bottom" {
 /// Draws what the piece asks for, as if one point were all the edge the set has.
 priv fn serve_edge(mut m: Mandelbrot, re: [u32], im: [u32], most: u64) {
     for _ in 0..most {
-        let .Some(job) = m.claim() else { return }
+        let .Some(job) = m.claim(true) else { return }
         let i = job.id.to_u64()
         let e = m.tiles[i].level
         let (x, y) = (fixed_gap(re, m.tiles[i].re, e), fixed_gap(im, m.tiles[i].im, e))
@@ -264,25 +264,51 @@ test "a tile that could not be told is tried again, and never hides a better one
     let first: u64 = 0
     let later: u64 = 0
     for _ in 0..400 {
-        let .Some(job) = m.claim() else { break }
+        let .Some(job) = m.claim(true) else { break }
         if job.work.afford == AFFORDED { first += 1 } else { later += 1 }
         m.done(job.id, TileNews { unsure: TILE_WIDE * TILE_WIDE, slow: 1.0, edge: .None })
     }
-    // Those on show three times and no more, with more to spend each time; the rest just once.
+    // Those on show four times and no more, with more to spend each time; the rest just once.
     let kept: u64 = 0
     for t in m.tiles {
-        assert t.tries == 1 || t.tries == 3
-        if t.tries == 3 { kept += 1 }
+        assert t.tries == 1 || t.tries == 4
+        if t.tries == 4 { kept += 1 }
     }
-    assert first > kept && kept > 0 && later == 2 * kept && m.wants.len() == 0
+    assert first > kept && kept > 0 && later == 3 * kept && m.wants.len() == 0
     assert covered(m)
     for l in m.layers() { assert !m.tiles[l.picture.to_u64()].poor }
     for _ in 0..60 { m.step(DT, Input {}) }
 }
 
+test "a long try waits for a patient hand and a view at rest" {
+    let m = Mandelbrot.new(160.0, 120.0, 1.0)
+    let long: u64 = 0
+    let flat = TileNews { unsure: TILE_WIDE * TILE_WIDE / 4, slow: 1.0, edge: .None }
+    for _ in 0..10 { m.step(DT, Input { x: 0.1, y: 0.1, present: true, wheel: 0.2 }) }
+    for _ in 0..400 {
+        let .Some(job) = m.claim(true) else { break }
+        assert job.work.afford <= AFFORDED * 8
+        m.done(job.id, flat)
+    }
+    for _ in 0..60 { m.step(DT, Input {}) }
+    for _ in 0..400 {
+        let .Some(job) = m.claim(false) else { break }
+        assert job.work.afford <= AFFORDED * 8
+        m.done(job.id, flat)
+    }
+    for _ in 0..60 { m.step(DT, Input { x: 0.1, y: 0.1, present: true }) }
+    m.arrange()
+    for _ in 0..400 {
+        let .Some(job) = m.claim(true) else { break }
+        if job.work.afford > AFFORDED * 8 { long += 1 }
+        m.done(job.id, flat)
+    }
+    assert long > 0
+}
+
 test "a tile drawn better takes the place of the first without fading in" {
     let m = Mandelbrot.new(160.0, 120.0, 1.0)
-    let .Some(job) = m.claim() else { return }
+    let .Some(job) = m.claim(true) else { return }
     assert !m.shows(job.id)
     m.done(job.id, TileNews { unsure: TILE_WIDE * TILE_WIDE / 4, slow: 1.0, edge: .None })
     // On show, and to be drawn again.

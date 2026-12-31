@@ -23,8 +23,12 @@ priv const RUNGS: u64 = 8
 priv const ARRIVAL: f64 = 0.6
 /// Seconds without a hand before the view counts as still.
 priv const STILL: f64 = 0.16
-/// What a tile's first, second and third try may take, in what one can usually afford.
-priv const BUDGETS: [u64; 3] = [1, 8, 30]
+/// What each try at a tile may take, in what one can usually afford, and how many times the usual
+/// steps a point may.
+priv const BUDGETS: [u64; 4] = [1, 8, 30, 120]
+priv const FURTHER: [u64; 4] = [1, 1, 4, 10]
+/// The tries after this many take long.
+priv const PATIENT: u64 = 2
 /// How near the pointer the edge must be for a zoom to go exactly where it points, in halves of
 /// the view's shorter side.
 priv const CLOSE_BY: f64 = 0.3
@@ -283,6 +287,12 @@ priv fn Mandelbrot.find(m: Mandelbrot, level: u64, re: [u32], im: [u32]) -> Opti
     .None
 }
 
+/// Whether now is the time for the next try at a tile. The long ones can wait until the view is at
+/// rest, unless there is nothing to show.
+priv fn Mandelbrot.worth(m: Mandelbrot, i: u64) -> bool {
+    m.tiles[i].tries < PATIENT || m.tiles[i].poor || m.free && m.still > STILL
+}
+
 /// Notes that a tile is wanted, and asks for it unless it is here or on its way. One that is here
 /// but could be better is asked for again if it is worth `polish`. Returns the tile if it can be
 /// shown.
@@ -290,11 +300,12 @@ priv fn Mandelbrot.want(mut m: Mandelbrot, level: u64, c: Cell, rank: f64, polis
     let found = m.find(level, c.re, c.im)
     if found is .Some(i) {
         m.tiles[i].used = m.round
-        if m.tiles[i].asked || !m.tiles[i].redo || !polish { return if m.tiles[i].shown { .Some(i) } else { .None } }
+        if m.tiles[i].asked || !m.tiles[i].redo || !polish || !m.worth(i) { return if m.tiles[i].shown { .Some(i) } else { .None } }
     }
     // Drawing one better can wait for those that cannot be shown at all.
     let late = if found is .Some(i) { m.tiles[i].shown } else { false }
-    m.wants.push(Want { level, re: c.re.clone(), im: c.im.clone(), rank: if late { rank + 1000.0 } else { rank } })
+    let tries = if found is .Some(i) { m.tiles[i].tries.to_f64() } else { 0.0 }
+    m.wants.push(Want { level, re: c.re.clone(), im: c.im.clone(), rank: if late { rank + 1000.0 * tries } else { rank } })
     match found { .Some(i) => if m.tiles[i].shown { .Some(i) } else { .None }, .None => .None }
 }
 
@@ -427,11 +438,11 @@ priv fn Mandelbrot.refer(mut m: Mandelbrot, level: u64) {
 }
 
 /// The next tile to draw, which now counts as being drawn.
-pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
+pub fn Mandelbrot.claim(mut m: Mandelbrot, patient: bool) -> Option<TileJob> {
     while m.wants.len() > 0 {
         let w = try { m.wants.pop()? } catch { std.NotFound { .. } => return .None }
         let spot = m.find(w.level, w.re, w.im)
-        if spot is .Some(i) { if m.tiles[i].asked || !m.tiles[i].redo { continue } }
+        if spot is .Some(i) { if m.tiles[i].asked || !m.tiles[i].redo || !patient && m.tiles[i].tries >= PATIENT { continue } }
         if spot.is_none() {
             let fresh = Tile { id: m.tiles.len().to_u32(), level: w.level, re: w.re.clone(), im: w.im.clone(), asked: false, shown: false, redo: false, born: 0.0, tries: 0, poor: false, edge: .None, slow: 1.0, used: m.round }
             if m.tiles.len() < m.room {
@@ -470,7 +481,7 @@ pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
         let y = if deep { fixed_gap(w.im, m.ref_im, e) } else { fixed_to_f64(w.im) - 4.0 }
         return .Some(TileJob {
             id: m.tiles[i].id,
-            work: TileWork { level: e, limit: 100_000 + 2000 * e, deep, x, y, aim_x, aim_y, afford },
+            work: TileWork { level: e, limit: (100_000 + 2000 * e) * FURTHER[std.num.min(m.tiles[i].tries, FURTHER.len()) - 1], deep, x, y, aim_x, aim_y, afford },
             reference: if deep { m.ref_id } else { 0 },
             re: if deep { m.ref_re.clone() } else { [] },
             im: if deep { m.ref_im.clone() } else { [] },
@@ -497,9 +508,7 @@ pub fn Mandelbrot.done(mut m: Mandelbrot, id: u32, news: TileNews) {
         m.tiles[i].edge = if news.edge is .Some(p) { .Some(Cx { re: p.re / 64.0, im: 4.0 - p.im / 64.0 }) } else { .None }
         let level = m.tiles[i].level
         m.hard = m.tiles[i].tries > 1 && news.heavy && !m.tiles[i].poor
-        // A second try mostly settles it. Only what still cannot be shown gets a third.
-        let tries = m.tiles[i].tries
-        m.tiles[i].redo = (tries < 2 && news.unsure > TILE_WIDE * TILE_WIDE / 100) || (tries < BUDGETS.len() && m.tiles[i].poor)
+        m.tiles[i].redo = m.tiles[i].tries < BUDGETS.len() && news.unsure > TILE_WIDE * TILE_WIDE / 100
         if m.loose && level > m.aim_level && news.edge is .Some(p) {
             let (x, y) = (fixed_gap(m.aim_re, m.tiles[i].re, level), fixed_gap(m.aim_im, m.tiles[i].im, level))
             if x >= 0.0 && x < 4.0 && y >= 0.0 && y < 4.0 {

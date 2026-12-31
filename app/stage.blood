@@ -109,8 +109,8 @@ pub fn Stage.job(s: Stage) -> Option<loveluck.Job> { s.piece.job() }
 
 pub fn Stage.tiled(s: Stage) -> bool { s.piece.tiled() }
 
-pub fn Stage.claim(mut s: Stage) -> Option<loveluck.TileJob> {
-    let (piece, job) = (move s.piece).claim()
+pub fn Stage.claim(mut s: Stage, patient: bool) -> Option<loveluck.TileJob> {
+    let (piece, job) = (move s.piece).claim(patient)
     s.piece = move piece
     move job
 }
