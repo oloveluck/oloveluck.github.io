@@ -5,6 +5,7 @@
 // module (painter.js).
 
 import { drawTile, fill } from '/painter.js'
+import { arrival, easel, layout, show } from '/tiles.js'
 
 const old = location.hash.match(/^#\/(opinions|lab)(?:\/([\w-]+))?/) // the first site's addresses
 if (old) location.replace(`/${old[1]}/${old[2] ? `${old[2]}/` : ''}`)
@@ -15,7 +16,6 @@ const PATH_BYTES = 2048
 const JOB_WORDS = 10
 const TILE_WORDS = 4096 // room for the digits of a very deep tile
 const MOVING_MS = 13 // aim for a moving picture to take this long
-const ARRIVAL_MS = 450 // for a tile to fade in
 const REST_MS = 120 // a picture that has not changed for this long gets finished properly
 const MOST_PIXELS = 4.2e6
 const LEAST_SHOWN_PIXELS = 1e6 // what tiles are laid out on, where that is slow
@@ -24,66 +24,6 @@ const page = document.body.dataset.page
 const source = document.querySelector('link[type="text/markdown"]')?.getAttribute('href')
 const utf8 = new TextEncoder()
 
-// How far in something is that began to arrive at `since`, from 0 to 1.
-const arrival = (now, since) => {
-  const t = Math.min(1, Math.max(0, (now - since) / ARRIVAL_MS))
-  return t * t * (3 - 2 * t)
-}
-
-// How visible each tile is at its four corners: as much as the least of the tiles that meet there. So
-// neighbors always agree along the edge between them, and a tile thins out towards one that is
-// missing instead of ending there. Tiles are (key, size, left, top, alpha); the view reaches
-// `halfW` and `halfH` from the middle.
-const unveil = (list, pictures, now, halfW, halfH) => {
-  const levels = new Map()
-  for (let i = 0; i < list.length; i += 5) {
-    const size = list[i + 1]
-    if (!levels.has(size)) levels.set(size, { x: list[i + 2], y: list[i + 3], ages: new Map() })
-    const { x, y, ages } = levels.get(size)
-    const tile = pictures[list[i]]
-    ages.set(`${Math.round((list[i + 2] - x) / size)},${Math.round((list[i + 3] - y) / size)}`, tile ? arrival(now, tile.born) : 0)
-  }
-  return Array.from({ length: list.length / 5 }, (_, n) => {
-    const [size, left, top] = list.subarray(5 * n + 1, 5 * n + 4)
-    const { x, y, ages } = levels.get(size)
-    const column = Math.round((left - x) / size)
-    const row = Math.round((top - y) / size)
-    const seen = (c, r) => {
-      const [l, t, slack] = [x + c * size, y + r * size, size / 500]
-      return l < halfW - slack && l + size > slack - halfW && t < halfH - slack && t + size > slack - halfH
-    }
-    const age = (c, r) => ages.get(`${c},${r}`) ?? (seen(c, r) ? 0 : 1)
-    const corner = (c, r) => Math.min(age(c - 1, r - 1), age(c, r - 1), age(c - 1, r), age(c, r))
-    return [corner(column, row), corner(column + 1, row), corner(column, row + 1), corner(column + 1, row + 1)]
-  })
-}
-
-const canvasOf = (width, height) => Object.assign(document.createElement('canvas'), { width, height }).getContext('2d')
-let scratch, mask
-const APRON = 2 // extra pixels around a tile's 256, to hide the seams
-
-// Draws a tile as visible as `corners` say, evened out in between.
-const lay = (ctx, picture, [left, top, size], corners, alpha) => {
-  const most = Math.max(...corners)
-  if (most === 0) return
-  ctx.globalAlpha = alpha
-  if (Math.min(...corners) === 1) {
-    const apron = (size * APRON) / 256
-    ctx.drawImage(picture, left - apron, top - apron, size + 2 * apron, size + 2 * apron)
-    return
-  }
-  scratch ??= canvasOf(256, 256)
-  mask ??= canvasOf(2, 2)
-  mask.putImageData(new ImageData(Uint8ClampedArray.from(corners.flatMap((c) => [255, 255, 255, 255 * c])), 2, 2), 0, 0)
-  scratch.globalCompositeOperation = 'copy'
-  scratch.drawImage(picture, -APRON, -APRON)
-  scratch.globalCompositeOperation = 'destination-in'
-  // From the middle of one of the four pixels to the middle of the next.
-  scratch.drawImage(mask.canvas, 0.5, 0.5, 1, 1, 0, 0, 256, 256)
-  // Whole pixels, so that two half visible tiles neither overlap nor leave a gap.
-  const [x, y] = [Math.round(left), Math.round(top)]
-  ctx.drawImage(scratch.canvas, x, y, Math.round(left + size) - x, Math.round(top + size) - y)
-}
 
 async function readSource() {
   if (!source) return ''
@@ -311,7 +251,7 @@ function connect(blood, module, text) {
       slot.wide = Math.max(LEAST_SHOWN_PIXELS, slot.wide / 1.7)
       slot.gap = 16
     }
-    const { canvas, ctx } = slot
+    const { canvas } = slot
     const count = blood.site_layers(handle, id, layers, 5 * MOST_LAYERS) >>> 0
     const list = new Float32Array(blood.memory.buffer, layers, 5 * count)
     const still = slot.list?.length === list.length && slot.list.every((v, i) => v === list[i])
@@ -334,24 +274,13 @@ function connect(blood, module, text) {
     slot.renewed = false
     slot.fading = false
     const short = Math.min(width, height)
-    const veils = unveil(list, slot.pictures, now, width / 2 / short, height / 2 / short)
-    ctx.globalAlpha = 1
-    ctx.clearRect(0, 0, width, height)
-    for (let i = 0; i < 5 * count; i += 5) {
-      const tile = slot.pictures[list[i]]
-      if (!tile) continue
-      const corners = veils[i / 5]
-      const turned = arrival(now, tile.turned)
-      if (turned < 1 || arrival(now, tile.born) < 1) slot.fading = true
-      const box = [width / 2 + list[i + 2] * short, height / 2 + list[i + 3] * short, list[i + 1] * short]
-      if (turned < 1 && tile.old) lay(ctx, tile.old, box, corners, list[i + 4])
-      lay(ctx, tile.picture, box, corners, list[i + 4] * (tile.old ? turned : 1))
-      if (turned === 1 && tile.old) {
-        tile.old.close()
-        tile.old = null
-      }
+    const [halfW, halfH] = [width / 2 / short, height / 2 / short]
+    slot.fading = show(slot.easel, layout(slot.list, slot.pictures, now, halfW, halfH), now, width, height, halfW, halfH)
+    for (const tile of slot.pictures) {
+      if (!tile?.old || arrival(now, tile.turned) < 1) continue
+      slot.discard(tile.old)
+      tile.old = null
     }
-    ctx.globalAlpha = 1
     // Tiles go on fading in after everything else has come to rest.
     if (slot.fading) {
       slot.again ??= requestAnimationFrame(() => {
@@ -362,6 +291,12 @@ function connect(blood, module, text) {
   }
 
   const supply = (handle, id, slot) => {
+    slot.easel = easel(slot.canvas)
+    slot.discard = (picture) => {
+      if (!picture) return
+      slot.easel.forget(picture)
+      picture.close()
+    }
     slot.source = {
       claim() {
         const n = blood.site_claim(handle, id, order, TILE_WORDS) >>> 0
@@ -369,13 +304,13 @@ function connect(blood, module, text) {
       },
       finish({ key, picture, news }) {
         const last = slot.pictures[key]
-        last?.old?.close()
+        slot.discard(last?.old)
         const now = performance.now()
         // A better picture of what is on show fades in over the last one, a new tile over wider ones.
         if (last && blood.site_shows(handle, id, key)) {
           slot.pictures[key] = { picture, born: last.born, old: last.picture, turned: now }
         } else {
-          last?.picture.close()
+          slot.discard(last?.picture)
           slot.pictures[key] = { picture, born: now, old: null, turned: -Infinity }
         }
         slot.renewed = true
@@ -394,9 +329,10 @@ function connect(blood, module, text) {
     clearTimeout(slot.later)
     pool?.cease(slot.source)
     for (const tile of slot.pictures) {
-      tile?.picture.close()
-      tile?.old?.close()
+      slot.discard(tile?.picture)
+      slot.discard(tile?.old)
     }
+    slot.easel?.close()
     slot.canvas.remove()
     if (slot.at) blood.blood_free(slot.at, slot.bytes)
   }
@@ -421,7 +357,7 @@ function connect(blood, module, text) {
     }
     if (!slot) {
       const canvas = document.createElement('canvas')
-      slot = { canvas, ctx: canvas.getContext('2d'), w, h, grid, dpr: devicePixelRatio, pictures: [], each: 2e-5, wide: MOST_PIXELS, gap: 16 }
+      slot = { canvas, ctx: asked === 2 ? null : canvas.getContext('2d'), discard() {}, w, h, grid, dpr: devicePixelRatio, pictures: [], each: 2e-5, wide: MOST_PIXELS, gap: 16 }
       if (!painted) {
         Object.assign(canvas, { width: Number(grid >> 32n), height: Number(grid & 0xffffffffn) })
         slot.bytes = canvas.width * canvas.height * 4

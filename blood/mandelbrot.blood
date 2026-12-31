@@ -147,7 +147,7 @@ pub fn Mandelbrot.new(width: f64, height: f64, density: f64) -> Mandelbrot {
     let m = Mandelbrot {
         half_w: 0.5 * width / short, half_h: 0.5 * height / short, short: short * density,
         re: fixed_shift(none, WHOLE_RE, 0, 4), im: fixed_shift(none, WHOLE_IM, 0, 4), zoom: WHOLE_ZOOM,
-        time: 0.0, tiles: [], room: std.f64.clamp(4.5 * pixels / 65536.0 + 140.0, 160.0, 500.0).to_u64(),
+        time: 0.0, tiles: [], room: std.f64.clamp(4.0 * pixels / 65536.0 + 210.0, 230.0, 470.0).to_u64(),
         wants: [], placed: [], round: 0, changed: true, ready: 0.0,
         ref_re: [], ref_im: [], ref_id: 0, ref_level: 0, hard: false,
         aim_re: [], aim_im: [], loose: false, aim_level: 0, dive: 0,
@@ -262,13 +262,14 @@ priv fn Mandelbrot.find(m: Mandelbrot, level: u64, re: [u32], im: [u32]) -> Opti
     .None
 }
 
-/// Notes that a tile is wanted, and asks for it unless it is here or on its way. Returns the
-/// tile if it can be shown.
-priv fn Mandelbrot.want(mut m: Mandelbrot, level: u64, c: Cell, rank: f64) -> Option<u64> {
+/// Notes that a tile is wanted, and asks for it unless it is here or on its way. One that is here
+/// but could be better is asked for again if it is worth `polish`. Returns the tile if it can be
+/// shown.
+priv fn Mandelbrot.want(mut m: Mandelbrot, level: u64, c: Cell, rank: f64, polish: bool) -> Option<u64> {
     let found = m.find(level, c.re, c.im)
     if found is .Some(i) {
         m.tiles[i].used = m.round
-        if m.tiles[i].asked || !m.tiles[i].redo { return if m.tiles[i].shown { .Some(i) } else { .None } }
+        if m.tiles[i].asked || !m.tiles[i].redo || !polish { return if m.tiles[i].shown { .Some(i) } else { .None } }
     }
     // Drawing one better can wait for those that cannot be shown at all.
     let late = if found is .Some(i) { m.tiles[i].shown } else { false }
@@ -293,7 +294,7 @@ priv fn Mandelbrot.arrange(mut m: Mandelbrot) {
         let half = 0.5 * wide * std.f64.exp2(up.to_f64())
         for c in m.cells(level - up, middle, reach_x * 1.3, reach_y * 1.3) {
             let from = Cx { re: c.x + half, im: c.y + half }.sub(m.focus).abs()
-            let _ = m.want(level - up, c, from + if up == 2 { 50.0 } else { 0.0 })
+            let _ = m.want(level - up, c, from + if up == 2 { 50.0 } else { 0.0 }, false)
         }
     }
     let here: u64 = 0
@@ -301,7 +302,7 @@ priv fn Mandelbrot.arrange(mut m: Mandelbrot) {
     for c in m.cells(level, middle, reach_x, reach_y) {
         all += 1
         let from = Cx { re: c.x + 0.5 * wide, im: c.y + 0.5 * wide }.sub(m.focus).abs()
-        if m.want(level, c, 100.0 + from) is .Some(_) {
+        if m.want(level, c, 100.0 + from, true) is .Some(_) {
             here += 1
         } else if m.free && m.find(level, c.re, c.im) is .Some(i) {
             // There will be nothing better.
@@ -329,7 +330,7 @@ priv fn Mandelbrot.arrange(mut m: Mandelbrot) {
             if up > 0 {
                 for i in 0..m.tiles.len() {
                     let finer = m.tiles[i].level
-                    if finer > level && finer <= level + 2 && m.tiles[i].shown { show[i] = true }
+                    if finer > level && finer <= level + 1 && m.tiles[i].shown { show[i] = true }
                 }
             }
             break
@@ -341,13 +342,13 @@ priv fn Mandelbrot.arrange(mut m: Mandelbrot) {
         let aim = Cx { re: std.f64.clamp(to.re, -reach_x, reach_x), im: std.f64.clamp(to.im, -reach_y, reach_y) }
         for c in m.cells(level + 1, aim.scale(0.5), reach_x * 0.5, reach_y * 0.5) {
             let from = Cx { re: c.x + 0.25 * wide, im: c.y + 0.25 * wide }.sub(aim).abs()
-            let _ = m.want(level + 1, c, 200.0 + from)
+            let _ = m.want(level + 1, c, 200.0 + from, false)
         }
     } else {
         // Whatever a drag may bring in next.
         for c in m.cells(level, middle, reach_x + wide, reach_y + wide) {
             let from = Cx { re: c.x + 0.5 * wide, im: c.y + 0.5 * wide }.abs()
-            let _ = m.want(level, c, 300.0 + from)
+            let _ = m.want(level, c, 300.0 + from, false)
         }
     }
     m.wants.sort_by({ (a: Want, b: Want) -> std.Ordering => b.rank.cmp(a.rank) })
