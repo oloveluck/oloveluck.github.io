@@ -7,8 +7,8 @@ namespace loveluck
 priv const FAR: f64 = 1000.0
 /// How fast a point may move per pixel before it is sure to be edge. As long as a point stays small
 /// all around, out to some distance, it cannot move faster than about 8 over that distance (Cauchy's
-/// estimate), so this fast the set is within a few hundredths of a pixel, however it ends.
-priv const TOO_FAST: f64 = 200.0
+/// estimate), so this fast the set runs through its pixel, however it ends.
+priv const TOO_FAST: f64 = 50.0
 /// Relative error a leap may make.
 priv const SLACK: f64 = 6e-8
 /// Beyond this difference (squared), a pixel goes on alone with ordinary numbers.

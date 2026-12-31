@@ -704,6 +704,9 @@ pub fn Mandelbrot.step(mut m: Mandelbrot, dt: f64, input: Input) {
     if m.changed { m.arrange() }
 }
 
+/// The distance from the set, in pixels, up to which a pixel is drawn as nothing but edge.
+priv const THROUGH: f64 = 0.2
+
 /// The colors of four points.
 @inline
 pub fn mandelbrot_shade(palette: Palette, ends: [Escape; 4]) -> Rgb4 {
@@ -713,11 +716,13 @@ pub fn mandelbrot_shade(palette: Palette, ends: [Escape; 4]) -> Rgb4 {
     for i in 0..4u64 {
         let e = ends[i]
         if !e.out { continue }
-        // Closer to the set than a pixel, color and slope are only noise; the thread is what is there.
-        let near = std.f64.max(0.0, 1.0 - e.away / 1.4)
+        // Closer to the set than a pixel, color and slope are only noise; the thread is what is there,
+        // and all there is where the set surely runs through the pixel.
+        let part = std.f64.clamp((1.4 - e.away) / (1.4 - THROUGH), 0.0, 1.0)
+        let near = part * part * (3.0 - 2.0 * part)
         us[i] = std.f64.fract(std.f64.sqrt(e.count) * 0.0816).to_f32()
         lights[i] = (e.light + (1.0 - e.light) * near).to_f32()
-        threads[i] = (0.92 * near).to_f32()
+        threads[i] = near.to_f32()
     }
     palette.at4(std.simd.f32x4.from_array(us)).shine(std.simd.f32x4.from_array(lights), std.simd.f32x4.from_array(threads))
 }
