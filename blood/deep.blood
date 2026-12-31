@@ -27,6 +27,8 @@ priv const TURN_COST: u64 = 6
 priv const WALK_COST: u64 = 4
 /// How many times as many steps the last look for the inside takes.
 priv const LONGER: u64 = 16
+/// How near to one a cycle's pull may be before it is too close to call.
+priv const NEARLY: f64 = 0.001
 /// One in this many of the points left is put in order.
 priv const SOME: u64 = 16
 /// How many points in a row may turn out not to be inside before the search for more ends.
@@ -622,11 +624,12 @@ priv fn Reference.drift(r: Reference, p: Place, cycle: Cycle) -> Drift {
 /// Whether a cycle is surely there and surely pulls points in. Newton's last step, times how fast
 /// the pull changes along it, is how far off the pull may be; that must be small beside what the
 /// pull lacks to one, which also makes the step small enough for Kantorovich's theorem. A step
-/// counts for no less than the rounding of a whole trip round the cycle, so rounding alone never
-/// passes this, nor does a cycle that only just drives points away.
+/// counts for no less than the rounding of a whole trip round the cycle, and a pull within a
+/// thousandth of one is left undecided, since rounding along a long cycle can be worth that. So
+/// neither rounding nor a cycle that only just drives points away passes this.
 priv fn proven(cycle: Cycle, drift: Drift) -> bool {
     let slack = std.f64.max(cycle.slack, 2e-16 * cycle.period.to_f64())
-    slack * drift.bend < 0.1 * (1.0 - cycle.pull.abs())
+    slack * drift.bend < 0.1 * (1.0 - NEARLY - cycle.pull.abs())
 }
 
 /// How many pixels around a point that falls into `cycle` are sure to do so too. The pull maps their
