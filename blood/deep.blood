@@ -366,7 +366,7 @@ priv fn linger(work: [Loose], limit: u64, home: f64, mut ends: Vec<Escape>, mut 
     let (hx, hy, qx, qy) = (zero, zero, zero, zero)
     let inner = std.simd.f64x2.splat(home)
     let spent: u64 = 0
-    while true {
+    loop {
         let (ax, ay, apx, apy, acx, acy, au) = (x.to_array(), y.to_array(), px.to_array(), py.to_array(), cx.to_array(), cy.to_array(), u.to_array())
         let (ahx, ahy, aqx, aqy) = (hx.to_array(), hy.to_array(), qx.to_array(), qy.to_array())
         let live = false
@@ -504,7 +504,7 @@ priv fn Lattice.offset(l: Lattice, at: u64) -> Cx {
 /// leaps, and in single steps when they have strayed too far for that, until they come back near
 /// zero. `back` are those at zero, `free` those that have strayed. Everyone gets a little longer
 /// each time round, so whatever is left at the end is what takes longest, wherever it is.
-priv fn settle(r: Reference, on: Lattice, home: f64, free: Vec<Loose>, back: Vec<Loose>, limit: u64, afford: u64, mut ends: Vec<Escape>) {
+priv fn settle(r: Reference, on: Lattice, home: f64, move free: Vec<Loose>, move back: Vec<Loose>, limit: u64, afford: u64, mut ends: Vec<Escape>) {
     let out = move free
     let near = move back
     let cap = HASTE * 2
@@ -550,7 +550,8 @@ pub fn trace(points: [Cx], unit: f64, limit: u64, afford: u64, mut ends: Vec<Esc
         for l in late { ends[l.at] = unsure() }
         return
     }
-    settle(Reference.none(), Lattice { left: 0.0, top: 0.0, pixel: 0.0, exponent: 0.0 }, 0.0, move late, [], limit, afford, mut ends)
+    let none: Vec<Loose> = []
+    settle(Reference.none(), Lattice { left: 0.0, top: 0.0, pixel: 0.0, exponent: 0.0 }, 0.0, move late, move none, limit, afford, mut ends)
 }
 
 /// Pixels across a tile, and the extra ones around it that hide the seams.
@@ -586,7 +587,8 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
         let size = power(e)
         let on = Lattice { left, top, pixel, exponent: e }
         let all = [Loose { at, c: reference.c.add(on.offset(at).scale(size)), unit: pixel * size } for at in 0..count]
-        settle(reference, on, HOME, [], move all, work.limit, work.afford, mut ends)
+        let strayed: Vec<Loose> = []
+        settle(reference, on, HOME, move strayed, move all, work.limit, work.afford, mut ends)
     } else {
         let size = std.f64.exp2(-work.level.to_f64())
         let unit = pixel * size

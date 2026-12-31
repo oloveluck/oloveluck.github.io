@@ -218,7 +218,8 @@ test "a tile that could not be told is tried again, and never hides a better one
     let m = Mandelbrot.new(160.0, 120.0, 1.0)
     serve(mut m, 400)
     for _ in 0..10 { m.step(DT, Input { x: 0.1, y: 0.1, present: true, wheel: 0.2 }) }
-    let (first, second) = (0, 0)
+    let first: u64 = 0
+    let second: u64 = 0
     for _ in 0..400 {
         let .Some(job) = m.claim() else { break }
         if job.work.afford == AFFORDED { first += 1 } else { second += 1 }
