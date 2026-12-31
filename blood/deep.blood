@@ -356,7 +356,7 @@ priv fn in_body(c: Cx) -> bool {
 
 /// Where a tile's pixels are, from its reference.
 @derive(Copy)
-pub struct Lattice { left: f64, top: f64, pixel: f64, exponent: f64 }
+pub struct Lattice { pub left: f64, pub top: f64, pub pixel: f64, pub exponent: f64 }
 
 priv fn Lattice.offset(l: Lattice, at: u64) -> Cx {
     Cx { re: l.left + (at % TILE_WIDE).to_f64() * l.pixel, im: l.top - (at / TILE_WIDE).to_f64() * l.pixel }
@@ -620,12 +620,11 @@ priv fn ends_of(count: u64, lap: Lap) -> Ends {
 
 priv fn nothing_known() -> Inside { Inside { sure: Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false), periods: [] } }
 
-/// What becomes of points of the plane, `unit` apart, that ordinary numbers can tell apart.
-pub fn trace(points: [Cx], unit: f64, limit: u64, afford: u64) -> Ends {
-    let work = [Loose { at, c: points[at], unit } for at in 0..points.len() if !in_body(points[at])]
-    let on = Lattice { left: 0.0, top: 0.0, pixel: unit, exponent: 0.0 }
+/// What becomes of some `pixels` of a tile that ordinary numbers can tell apart.
+pub fn trace(on: Lattice, pixels: [u64], limit: u64, afford: u64) -> Ends {
+    let work = [Loose { at, c: on.offset(at), unit: on.pixel } for at in pixels if !in_body(on.offset(at))]
     let none = Reference.none()
-    ends_of(points.len(), none.settle(on, 0.0, move work, [], std.num.min(limit, HASTE), limit, afford, nothing_known()))
+    ends_of(TILE_WIDE * TILE_WIDE, none.settle(on, 0.0, move work, [], std.num.min(limit, HASTE), limit, afford, nothing_known()))
 }
 
 /// What becomes of the pixels of a tile beside a reference.
@@ -669,7 +668,7 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
         reference.trace(Lattice { left: work.x + inset, top: work.y + 4.0 - inset, pixel, exponent: -work.level.to_f64() }, work.limit, work.afford)
     } else {
         let on = Lattice { left: work.x + inset * size, top: work.y + (4.0 - inset) * size, pixel: pixel * size, exponent: 0.0 }
-        trace([on.offset(at) for at in 0..count], on.pixel, work.limit, work.afford)
+        trace(on, [at for at in 0..count], work.limit, work.afford)
     }
     let Ends { ends, spent } = move traced
     let palette = mandelbrot_palette()
