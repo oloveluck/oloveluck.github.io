@@ -259,8 +259,11 @@ test "four at a time agrees with one at a time" {
 test "a knot's strands never kink" {
     for (p, q) in KNOTS {
         for i in 0..384u64 {
-            let at = { (k: u64) -> V3 => tube_point(p, q, std.f64.TAU * k.to_f64() / 384.0, 1.0) }
-            let (a, b, c) = (at(i), at(i + 1), at(i + 2))
+            let phi = std.f64.TAU * i.to_f64() / 384.0
+            let step = std.f64.TAU / 384.0
+            let a = tube_point(p, q, phi, 1.0)
+            let b = tube_point(p, q, phi + step, 1.0)
+            let c = tube_point(p, q, phi + 2.0 * step, 1.0)
             let (u, v) = (b.sub(a), c.sub(b))
             assert u.dot(v) > 0.9 * u.len() * v.len()
         }
