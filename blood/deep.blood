@@ -584,7 +584,7 @@ priv fn Reference.follow_pull(r: Reference, from: Cx, start: Arrival, goal: Cx, 
 
 /// Points on the way round, and how far out on the disc.
 priv const AROUND: u64 = 12
-priv const RING: f64 = 0.8
+priv const OUT_TO: f64 = 0.8
 
 /// The outline of the part of the set around the point at `from`. The pull maps that part onto a
 /// disc, and the way back is so smooth that a few terms of its power series are enough: these, in
@@ -594,7 +594,7 @@ priv fn Reference.outline(r: Reference, from: Cx, cycle: Cycle, drift: Drift, un
     let points: Vec<Cx> = []
     let spent: u64 = 0
     for k in 0..AROUND {
-        let (next, took) = r.follow_pull(from, at, turn(k, 1).scale(RING), unit)
+        let (next, took) = r.follow_pull(from, at, turn(k, 1).scale(OUT_TO), unit)
         spent += took
         let .Some(there) = next else { return (.None, spent) }
         at = there
@@ -609,7 +609,7 @@ priv fn Reference.outline(r: Reference, from: Cx, cycle: Cycle, drift: Drift, un
             sum = sum.add(points[k].mul(Cx { re: back.re, im: -back.im }))
         }
         terms.push(sum.scale(1.0 / shrink))
-        shrink *= RING
+        shrink *= OUT_TO
     }
     let rest = terms[AROUND - 2].abs() + terms[AROUND - 1].abs()
     (if rest < 0.1 { .Some(move terms) } else { .None }, spent)

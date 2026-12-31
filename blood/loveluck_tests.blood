@@ -236,7 +236,8 @@ test "a part of the set that takes thousands of steps to come round is filled up
         for at in 0..TILE_WIDE * TILE_WIDE {
             let re = x + ((at % TILE_WIDE).to_f64() - 1.5) * wide / 256.0
             let im = y + wide - ((at / TILE_WIDE).to_f64() - 1.5) * wide / 256.0
-            if Cx { re, im }.sub(middle).abs() < 0.97 * size { assert pixels[at * 4 + 2] < 12u8 }
+            let off = middle.sub(Cx { re, im }).abs()
+            if off < 0.97 * size { assert pixels[at * 4 + 2] < 12u8 }
         }
     }
 }
