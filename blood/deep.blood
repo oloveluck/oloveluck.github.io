@@ -511,15 +511,38 @@ priv fn Reference.find_cycle(r: Reference, p: Place, steps: u64) -> Answer {
     Answer { spent }
 }
 
-/// How many pixels around the point, which falls into `cycle`, are sure to do so too. The pull maps
-/// their whole part of the set onto a disc, so how it changes a few pixels away tells how far the
-/// rim is, within a factor of 4.
+/// How `z` answers to a nudge of the start of its cycle (`a`) and of the point itself (`c`), and how
+/// the first answer changes with each.
+@derive(Copy)
+priv struct Nudge { a: Cx = Cx { re: 1.0 }, c: Cx = Cx {}, aa: Cx = Cx {}, ac: Cx = Cx {} }
+
+@inline
+priv fn Nudge.past(n: Nudge, z: Cx) -> Nudge {
+    let twice = z.scale(2.0)
+    Nudge {
+        a: twice.mul(n.a),
+        c: twice.mul(n.c).add(Cx { re: 1.0 }),
+        aa: twice.mul(n.aa).add(n.a.mul(n.a).scale(2.0)),
+        ac: twice.mul(n.ac).add(n.a.mul(n.c).scale(2.0)),
+    }
+}
+
+/// How many pixels around the point, which falls into `cycle`, are sure to do so too, and the steps
+/// it took to tell. The pull maps their whole part of the set onto a disc, so how fast it changes
+/// gives the distance to the rim, within a factor of 4.
 priv fn Reference.reach(r: Reference, p: Place, cycle: Cycle, pixel: f64) -> (f64, u64) {
-    let aside = Cx { re: 3.0 * pixel }
-    let beside = r.cycle(Place { c: p.c.add(aside), d: p.d.add(aside) }, cycle.z, cycle.period)
-    let .Some(other) = beside.cycle else { return (0.0, beside.spent) }
-    let change = std.f64.max(1e-6, other.pull.sub(cycle.pull).abs()) / 3.0
-    (std.f64.min(400.0, 0.25 * (1.0 - cycle.pull.re * cycle.pull.re - cycle.pull.im * cycle.pull.im) / change), beside.spent)
+    let at = Walker { z: cycle.z, w: cycle.z }
+    let nudge = Nudge {}
+    for _ in 0..cycle.period {
+        nudge = nudge.past(at.z)
+        let (next, _) = r.onward(p, at, 1)
+        at = next
+    }
+    // The cycle itself moves with the point.
+    let moved = nudge.c.over(Cx { re: 1.0 }.sub(nudge.a))
+    let change = nudge.ac.add(nudge.aa.mul(moved)).abs() * pixel
+    let reach = 0.25 * (1.0 - cycle.pull.re * cycle.pull.re - cycle.pull.im * cycle.pull.im) / change
+    (if reach >= 0.0 { std.f64.min(400.0, reach) } else { 0.0 }, cycle.period)
 }
 
 /// The pixels of a tile within `reach` of the one at `at`, itself included.
