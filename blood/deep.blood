@@ -423,19 +423,28 @@ priv fn Reference.walk(r: Reference, p: Place, start: Cx, steps: u64) -> Walker 
     at
 }
 
-/// The steps, of the first `steps`, that come nearer to zero than all before them.
-priv fn Reference.lows(r: Reference, p: Place, steps: u64) -> Vec<u64> {
-    let lows: Vec<u64> = []
+/// The first `steps` places a point goes to, or fewer if it gets away.
+priv fn Reference.path(r: Reference, p: Place, steps: u64) -> Vec<Cx> {
+    let path: Vec<Cx> = []
     let at = Walker { z: Cx {}, w: Cx {} }
-    let least = 1e9
-    for n in 1..=steps {
+    while path.len() < steps && at.z.abs() < 32.0 {
         let (next, _) = r.onward(p, at, 1)
         at = next
-        let size = at.z.abs()
-        if size > 32.0 { break }
+        path.push(at.z)
+    }
+    path
+}
+
+/// The steps of a path that come nearer to zero than all before them. If it settles into a cycle, the
+/// length of that is one of these.
+priv fn lows(path: [Cx]) -> Vec<u64> {
+    let lows: Vec<u64> = []
+    let least = 1e9
+    for i in 0..path.len() {
+        let size = path[i].abs()
         if size < least {
             least = size
-            lows.push(n)
+            lows.push(i + 1)
         }
     }
     lows
@@ -454,6 +463,7 @@ priv struct Answer { cycle: Option<Cycle> = .None, spent: u64 = 0 }
 /// others in.
 priv fn Reference.cycle(r: Reference, p: Place, start: Cx, period: u64) -> Answer {
     let z = start
+    let before = 1e9
     for round in 1..=12u64 {
         let end = r.walk(p, z, period)
         let off = end.z.sub(z)
@@ -467,8 +477,9 @@ priv fn Reference.cycle(r: Reference, p: Place, start: Cx, period: u64) -> Answe
             let found = end.grown.abs() < 1.0
             return Answer { cycle: if found { .Some(Cycle { z, period, pull: end.grown }) } else { .None }, spent }
         }
-        // Far from where it began it would be another cycle's.
-        if z.abs() > 3.0 { return Answer { spent } }
+        // Far off it would be another cycle's, and going nowhere it is none's.
+        if z.abs() > 3.0 || round > 5 && step.abs() > before / 2.0 { return Answer { spent } }
+        before = step.abs()
     }
     Answer { spent: 12 * period }
 }
@@ -487,12 +498,14 @@ priv fn Reference.shortest(r: Reference, p: Place, cycle: Cycle) -> Answer {
     Answer { cycle: .Some(cycle), spent }
 }
 
-/// The first of `periods` that is the length of a cycle the point falls into.
-priv fn Reference.first_cycle(r: Reference, p: Place, periods: [u64]) -> Answer {
-    let spent: u64 = 0
-    for period in periods {
-        let answer = r.cycle(p, r.walk(p, Cx {}, period).z, period)
-        spent += period + answer.spent
+/// The cycle the point falls into, looked for from where it has got to after `steps` steps.
+priv fn Reference.find_cycle(r: Reference, p: Place, steps: u64) -> Answer {
+    let path = r.path(p, steps)
+    if path.len() < steps { return Answer { spent: path.len() } }
+    let spent = steps
+    for period in lows(path) {
+        let answer = r.cycle(p, path[steps / period * period - 1], period)
+        spent += answer.spent
         if answer.cycle is .Some(cycle) {
             let shortest = r.shortest(p, cycle)
             return Answer { cycle: shortest.cycle, spent: spent + shortest.spent }
@@ -527,47 +540,58 @@ priv fn disc(at: u64, reach: f64) -> Vec<u64> {
     pixels
 }
 
-/// The pixels known to be inside the set, and the lengths of the cycles they fall into, the last
-/// found first.
-priv struct Inside { sure: Vec<bool>, periods: Vec<u64> }
+/// The pixels just outside that disc.
+priv fn rim(at: u64, reach: f64) -> Vec<u64> {
+    let (x, y) = ((at % TILE_WIDE).to_f64(), (at / TILE_WIDE).to_f64())
+    let most = (TILE_WIDE - 1).to_f64()
+    let far = std.f64.max(1.0, reach + 0.75)
+    let count = std.num.max(4, (far * 3.0).to_u64())
+    let turns = [Cx.unit(k.to_f64() * 2.0 * std.f64.PI / count.to_f64()).scale(far).add(Cx { re: x + 0.5, im: y + 0.5 }) for k in 0..count]
+    [std.f64.floor(q.im).to_u64() * TILE_WIDE + std.f64.floor(q.re).to_u64() for q in turns if q.re >= 0.0 && q.im >= 0.0 && q.re <= most && q.im <= most]
+}
+
+/// A pixel that may fall into the same cycle as the one beside it.
+@derive(Copy)
+priv struct Hint { at: u64, z: Cx, period: u64 }
+
+/// The pixels known to be inside the set, and where to look next.
+priv struct Inside { sure: Vec<bool>, hints: Vec<Hint> }
 
 /// `known`, and what else can be learned about the inside from the points `left` in about `afford`
-/// steps, with the steps it took. Points are taken in a scattered order, so that the first few find
-/// the large parts.
+/// steps, with the steps it took. What is known spreads from pixel to pixel. When it can spread no
+/// further, a new point is tried, in a scattered order, so that the first few find the large parts.
 priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: u64, move known: Inside) -> (Inside, u64) {
     // Too deep for the plain numbers used here.
     if on.exponent < -450.0 { return (move known, 0) }
-    let Inside { sure, periods } = move known
+    let Inside { sure, hints } = move known
     let scale = power(on.exponent)
     let count = left.len()
     let stride: u64 = if count % 7919 == 0 { 7907 } else { 7919 }
+    let open: Vec<bool> = Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false)
+    for l in left { open[l.at] = true }
     let spent: u64 = 0
-    let missed: u64 = 0
-    for k in 0..count {
-        if spent > afford || missed > 250 { break }
-        let l = left[(k * stride) % count]
-        if sure[l.at] { continue }
-        let p = Place { c: l.c, d: on.offset(l.at).scale(scale) }
-        // Most likely the cycle its neighbors fall into. Else its length is one of the steps that
-        // came nearest zero.
-        let answer = r.first_cycle(p, [periods[i] for i in 0..std.num.min(3, periods.len())])
+    let next: u64 = 0
+    let tried: u64 = 0
+    while spent < afford && (next < hints.len() || tried < count) {
+        let hint: Option<Hint> = if next < hints.len() { .Some(hints[next]) } else { .None }
+        let at = if hint is .Some(h) { h.at } else { left[(tried * stride) % count].at }
+        if hint.is_some() { next += 1 } else { tried += 1 }
+        if sure[at] || !open[at] { continue }
+        let d = on.offset(at).scale(scale)
+        let p = Place { c: r.c.add(d), d }
+        let answer = if hint is .Some(h) { r.cycle(p, h.z, h.period) } else { r.find_cycle(p, cap) }
         spent += answer.spent
-        if answer.cycle.is_none() && (missed < 40 || missed % 8 == 0) {
-            answer = r.first_cycle(p, r.lows(p, cap))
-            spent += cap + answer.spent
-        }
         let .Some(cycle) = answer.cycle else {
-            missed += 1
+            open[at] = false
             continue
         }
-        missed = 0
-        periods = joined([cycle.period], [q for q in periods if q != cycle.period])
-        let (reach, took) = r.reach(p, cycle, l.unit)
+        let (reach, took) = r.reach(p, cycle, on.pixel * scale)
         spent += took
-        for at in disc(l.at, reach) { sure[at] = true }
-        sure[l.at] = true
+        sure[at] = true
+        for q in disc(at, reach) { sure[q] = true }
+        for q in rim(at, reach) { if open[q] && !sure[q] { hints.push(Hint { at: q, z: cycle.z, period: cycle.period }) } }
     }
-    (Inside { sure: move sure, periods: move periods }, spent)
+    (Inside { sure: move sure, hints: [hints[i] for i in next..hints.len()] }, spent)
 }
 
 priv fn joined<T: Copy>(a: [T], b: [T]) -> Vec<T> {
@@ -614,7 +638,7 @@ priv fn Reference.settle(r: Reference, on: Lattice, home: f64, move out: Vec<Loo
     let lap = r.lap(on, home, move out, move near, cap, limit)
     if lap.left.len() + lap.back.len() == 0 { return lap }
     let all = joined(lap.left, lap.back)
-    let (inside, looked) = r.explore(on, all, cap, (lap.spent / 4 + 200_000) / WALK_COST, move known)
+    let (inside, looked) = r.explore(on, all, cap, (lap.spent / 2 + 2_000_000) / WALK_COST, move known)
     let spent = lap.spent + WALK_COST * looked
     let left = [l for l in lap.left if !inside.sure[l.at]]
     let stuck = [l for l in lap.back if !inside.sure[l.at]]
@@ -636,7 +660,7 @@ priv fn ends_of(count: u64, lap: Lap) -> Ends {
     Ends { ends: move ends, spent: lap.spent }
 }
 
-priv fn nothing_known() -> Inside { Inside { sure: Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false), periods: [] } }
+priv fn nothing_known() -> Inside { Inside { sure: Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false), hints: [] } }
 
 /// What becomes of some `pixels` of a tile that ordinary numbers can tell apart.
 pub fn trace(on: Lattice, pixels: [u64], limit: u64, afford: u64) -> Ends {
