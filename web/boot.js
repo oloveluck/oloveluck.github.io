@@ -19,6 +19,7 @@ const DRAFT_MS = 45
 const REST_MS = 120 // a picture that has not changed for this long gets finished properly
 const MOST_PIXELS = 4.2e6
 const MOST_KEPT_PIXELS = 2.8e6 // for a piece that keeps several pictures
+const LEAST_SHOWN_PIXELS = 1e6 // and what they are laid out on, where that is slow
 const surface = document.getElementById('surface')
 const page = document.body.dataset.page
 const source = document.querySelector('link[type="text/markdown"]')?.getAttribute('href')
@@ -52,13 +53,15 @@ function painters(module) {
       run.at += rows
     }
   }
-  const finish = (run, first, pixels) => {
+  const finish = (run, first, pixels, ms) => {
     if (run.dead) return
+    run.work += ms
     run.ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), run.width), 0, first)
     run.drawn += pixels.byteLength / 4 / run.width
     if (run.drawn < run.height) return
     runs.splice(runs.indexOf(run), 1)
-    run.done(performance.now() - run.began)
+    // How long it kept everyone busy, or if that is longer, how long it took beyond a frame's wait.
+    run.done(Math.max(run.work / Math.max(1, hands), performance.now() - run.began - 20))
   }
   const hire = () => {
     const worker = new Worker('/painter.js', { type: 'module' })
@@ -73,7 +76,7 @@ function painters(module) {
       task = null
       idle.push(take)
       next()
-      finish(run, first, data)
+      finish(run, first, data.pixels, data.ms)
     }
     worker.onerror = (event) => {
       event.preventDefault()
@@ -94,10 +97,12 @@ function painters(module) {
     const { exports: blood } = new WebAssembly.Instance(module)
     const take = ({ run, first, rows }) =>
       setTimeout(() => {
+        const began = performance.now()
         const pixels = fill(blood, { ...run, first, rows })
+        const ms = performance.now() - began
         idle.push(take)
         next()
-        finish(run, first, pixels)
+        finish(run, first, pixels, ms)
       })
     return take
   }
@@ -113,7 +118,7 @@ function painters(module) {
     start(canvas, job, width, height, samples, rank, done) {
       if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
       const rows = Math.max(4, Math.min(Math.ceil(height / (Math.max(1, hands) * 4)), Math.ceil(90000 / width / samples)))
-      const run = { ctx: canvas.getContext('2d'), job, width, height, samples, rank, rows, done, at: 0, drawn: 0, began: performance.now(), dead: false }
+      const run = { ctx: canvas.getContext('2d'), job, width, height, samples, rank, rows, done, at: 0, drawn: 0, work: 0, began: performance.now(), dead: false }
       runs.push(run)
       runs.sort((a, b) => a.rank - b.rank)
       next()
@@ -149,7 +154,7 @@ function connect(blood, module, text) {
   const sized = (slot, pixels, most) => {
     const full = slot.w * slot.h * devicePixelRatio ** 2
     const top = Math.min(0, Math.log2(most / full))
-    const raw = Math.min(top, Math.log2(Math.max(1.2e5, pixels) / full))
+    const raw = Math.min(top, Math.log2(Math.max(3e5, pixels) / full))
     if (slot.level === undefined || Math.abs(raw - slot.level) > 0.6 || slot.level > top) slot.level = raw
     return dimensions(slot, slot.level)
   }
@@ -202,7 +207,15 @@ function connect(blood, module, text) {
     const count = blood.site_layers(handle, id, layers, 5 * MOST_LAYERS) >>> 0
     if (!count) return
     const { canvas, ctx } = slot
-    const [width, height] = fullSize(slot, slot.room)
+    const now = performance.now()
+    const gap = now - slot.composed
+    slot.composed = now
+    if (gap > 4 && gap < 100) slot.gap += (gap - slot.gap) * 0.05
+    if (slot.gap > 22 && slot.wide > LEAST_SHOWN_PIXELS) {
+      slot.wide = Math.max(LEAST_SHOWN_PIXELS, slot.wide / 1.7)
+      slot.gap = 16
+    }
+    const [width, height] = fullSize(slot, slot.wide)
     if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
     const short = Math.min(width, height)
     const list = new Float32Array(blood.memory.buffer, layers, 5 * count)
@@ -273,7 +286,7 @@ function connect(blood, module, text) {
     }
     if (!slot) {
       const canvas = document.createElement('canvas')
-      slot = { canvas, ctx: canvas.getContext('2d'), w, h, grid, dpr: devicePixelRatio, pictures: [], each: 2e-5, room: MOST_KEPT_PIXELS }
+      slot = { canvas, ctx: canvas.getContext('2d'), w, h, grid, dpr: devicePixelRatio, pictures: [], each: 2e-5, room: MOST_KEPT_PIXELS, wide: MOST_KEPT_PIXELS, gap: 16 }
       if (!painted) {
         Object.assign(canvas, { width: Number(grid >> 32n), height: Number(grid & 0xffffffffn) })
         slot.bytes = canvas.width * canvas.height * 4

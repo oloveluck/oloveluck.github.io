@@ -1,5 +1,5 @@
 // Draws bands of rows of the lab's pictures. As a worker it is sent the compiled module once, then
-// one band at a time, and answers each with its pixels. boot.js also uses `fill` directly.
+// one band at a time, and answers each with its pixels and how long they took. boot.js also uses `fill` directly.
 
 const kept = new WeakMap()
 
@@ -23,7 +23,8 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       blood = new WebAssembly.Instance(data).exports
       return
     }
+    const began = performance.now()
     const pixels = fill(blood, data)
-    self.postMessage(pixels, [pixels])
+    self.postMessage({ pixels, ms: performance.now() - began }, [pixels])
   }
 }
