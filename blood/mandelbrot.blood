@@ -425,7 +425,7 @@ pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
             reference: if deep { m.ref_id } else { 0 },
             re: if deep { m.ref_re.clone() } else { [] },
             im: if deep { m.ref_im.clone() } else { [] },
-            steps: std.num.min(6000 + 600 * m.ref_level, std.num.max(2000, 100_000_000 / (m.ref_re.len() * m.ref_re.len()))),
+            steps: std.num.min(6000 + 600 * m.ref_level, std.num.max(2000, 100_000_000 / std.num.max(1, m.ref_re.len() * m.ref_re.len()))),
         })
     }
     .None

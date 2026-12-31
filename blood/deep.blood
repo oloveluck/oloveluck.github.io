@@ -19,9 +19,6 @@ pub const AFFORDED: u64 = 100_000_000
 /// single steps.
 priv const TURNS: u64 = 600
 priv const TURN_COST: u64 = 6
-/// How far (squared) the surroundings of a point must have shrunk to call it inside unproven. Right
-/// at the rim they swing about, and a mark nearer 1 makes a pattern of that.
-priv const SURELY: f64 = 0.01
 priv const HUGE: f64 = 1e90
 
 /// What to do to a difference `w` and an offset `d` to skip some steps: `a w + b d`, as long as
@@ -135,8 +132,6 @@ priv struct Loose {
     shrunk: Cx = Cx { re: 1.0 }
     mark: u64 = 0
 }
-
-priv fn Loose.inward(l: Loose) -> bool { l.shrunk.re * l.shrunk.re + l.shrunk.im * l.shrunk.im < SURELY }
 
 priv enum Fate { Out(Escape), In, Free(Loose), Unsure }
 
@@ -263,8 +258,7 @@ priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponen
             shrunk = Cx { re: 1.0 }
         }
     }
-    // Out of time. What was still being drawn together would very likely have stayed.
-    if shrunk.re * shrunk.re + shrunk.im * shrunk.im < SURELY { .In } else { .Unsure }
+    .Unsure
 }
 
 /// Finishes pixels with ordinary numbers, two at a time, in at most `patience` steps each. Those
@@ -529,8 +523,7 @@ priv fn settle(r: Reference, on: Lattice, home: f64, move free: Vec<Loose>, move
         }
         if left.len() == 0 { return }
         if cap >= limit || spent + 2 * (spent - begun) > afford {
-            // What was still being drawn together would very likely have stayed.
-            for l in left { if !l.inward() { ends[l.at] = unsure() } }
+            for l in left { ends[l.at] = unsure() }
             return
         }
         cap = std.num.min(limit, cap * 2)
