@@ -21,6 +21,8 @@ priv const TURNS: u64 = 600
 priv const TURN_COST: u64 = 6
 /// What a step around a cycle costs in single steps.
 priv const WALK_COST: u64 = 4
+/// How many times as many steps the last look for the inside takes.
+priv const LONGER: u64 = 16
 priv const HUGE: f64 = 1e90
 
 /// What to do to a difference `w` and an offset `d` to skip some steps: `a w + b d`, as long as
@@ -459,9 +461,9 @@ priv struct Cycle { z: Cx, period: u64, pull: Cx }
 @derive(Copy)
 priv struct Answer { cycle: Option<Cycle> = .None, spent: u64 = 0 }
 
-/// The point near `start` that `period` steps bring back to itself, by Newton's method, if it draws
-/// others in.
-priv fn Reference.cycle(r: Reference, p: Place, start: Cx, period: u64) -> Answer {
+/// The point near `start` that `period` steps bring back to itself, by Newton's method, whether or
+/// not it draws others in.
+priv fn Reference.returning(r: Reference, p: Place, start: Cx, period: u64) -> Answer {
     let z = start
     let before = 1e9
     for round in 1..=12u64 {
@@ -474,14 +476,20 @@ priv fn Reference.cycle(r: Reference, p: Place, start: Cx, period: u64) -> Answe
         let step = Cx { re: (off.re * by.re + off.im * by.im) / size, im: (off.im * by.re - off.re * by.im) / size }
         z = z.sub(step)
         if step.abs() <= 1e-9 * z.abs() + 1e-300 {
-            let found = end.grown.abs() < 1.0
-            return Answer { cycle: if found { .Some(Cycle { z, period, pull: end.grown }) } else { .None }, spent }
+            return Answer { cycle: .Some(Cycle { z, period, pull: end.grown }), spent }
         }
         // Far off it would be another cycle's, and going nowhere it is none's.
         if z.abs() > 3.0 || round > 5 && step.abs() > before / 2.0 { return Answer { spent } }
         before = step.abs()
     }
     Answer { spent: 12 * period }
+}
+
+/// The same, if it draws others in.
+priv fn Reference.cycle(r: Reference, p: Place, start: Cx, period: u64) -> Answer {
+    let answer = r.returning(p, start, period)
+    let .Some(cycle) = answer.cycle else { return answer }
+    if cycle.pull.abs() < 1.0 { answer } else { Answer { spent: answer.spent } }
 }
 
 /// The same cycle by its true length, when `cycle` goes round it several times. Only then does its
@@ -527,10 +535,11 @@ priv fn Nudge.past(n: Nudge, z: Cx) -> Nudge {
     }
 }
 
-/// How many pixels around the point, which falls into `cycle`, are sure to do so too, and the steps
-/// it took to tell. The pull maps their whole part of the set onto a disc, so how fast it changes
-/// gives the distance to the rim, within a factor of 4.
-priv fn Reference.reach(r: Reference, p: Place, cycle: Cycle, pixel: f64) -> (f64, u64) {
+/// How a cycle and its pull change as the point itself moves.
+@derive(Copy)
+priv struct Drift { z: Cx, pull: Cx }
+
+priv fn Reference.drift(r: Reference, p: Place, cycle: Cycle) -> Drift {
     let at = Walker { z: cycle.z, w: cycle.z }
     let nudge = Nudge {}
     for _ in 0..cycle.period {
@@ -538,11 +547,125 @@ priv fn Reference.reach(r: Reference, p: Place, cycle: Cycle, pixel: f64) -> (f6
         let (next, _) = r.onward(p, at, 1)
         at = next
     }
-    // The cycle itself moves with the point.
-    let moved = nudge.c.over(Cx { re: 1.0 }.sub(nudge.a))
-    let change = nudge.ac.add(nudge.aa.mul(moved)).abs() * pixel
-    let reach = 0.25 * (1.0 - cycle.pull.re * cycle.pull.re - cycle.pull.im * cycle.pull.im) / change
-    (if reach >= 0.0 { std.f64.min(400.0, reach) } else { 0.0 }, cycle.period)
+    let z = nudge.c.over(Cx { re: 1.0 }.sub(nudge.a))
+    Drift { z, pull: nudge.ac.add(nudge.aa.mul(z)) }
+}
+
+/// How many pixels around a point that falls into `cycle` are sure to do so too. The pull maps their
+/// whole part of the set onto a disc, so how fast it changes gives the distance to the rim, within
+/// a factor of 4.
+priv fn reach(cycle: Cycle, drift: Drift, unit: f64) -> f64 {
+    let reach = 0.25 * (1.0 - cycle.pull.re * cycle.pull.re - cycle.pull.im * cycle.pull.im) / (drift.pull.abs() * unit)
+    if reach >= 0.0 { std.f64.min(400.0, reach) } else { 0.0 }
+}
+
+/// Where a point is that has the pull `goal`, as a way from `from` in the plane, reached by following
+/// the cycle there; with the cycle and its drift, and the steps it took.
+priv struct Arrival { away: Cx, cycle: Cycle, drift: Drift }
+
+priv fn Reference.follow_pull(r: Reference, from: Cx, start: Arrival, goal: Cx, unit: f64) -> (Option<Arrival>, u64) {
+    let Arrival { away, cycle, drift } = start
+    let spent: u64 = 0
+    for _ in 0..20u64 {
+        let miss = goal.sub(cycle.pull)
+        if miss.abs() < 1e-3 * drift.pull.abs() * unit || miss.abs() < 1e-12 { return (.Some(Arrival { away, cycle, drift }), spent) }
+        let step = miss.scale(std.f64.min(1.0, 0.3 / miss.abs())).over(drift.pull)
+        away = away.add(step)
+        let d = from.add(away)
+        let p = Place { c: r.c.add(d), d }
+        let answer = r.returning(p, cycle.z.add(drift.z.mul(step)), cycle.period)
+        spent += answer.spent + cycle.period
+        let .Some(next) = answer.cycle else { return (.None, spent) }
+        cycle = next
+        drift = r.drift(p, cycle)
+    }
+    (.None, spent)
+}
+
+/// Points on the way round, and how far out on the disc.
+priv const AROUND: u64 = 12
+priv const RING: f64 = 0.8
+
+/// The outline of the part of the set around the point at `from`. The pull maps that part onto a
+/// disc, and the way back is so smooth that a few terms of its power series are enough: these, in
+/// pixels from the point. None if they are not enough.
+priv fn Reference.outline(r: Reference, from: Cx, cycle: Cycle, drift: Drift, unit: f64) -> (Option<Vec<Cx>>, u64) {
+    let at = Arrival { away: Cx {}, cycle, drift }
+    let points: Vec<Cx> = []
+    let spent: u64 = 0
+    for k in 0..AROUND {
+        let (next, took) = r.follow_pull(from, at, turn(k, 1).scale(RING), unit)
+        spent += took
+        let .Some(there) = next else { return (.None, spent) }
+        at = there
+        points.push(there.away.scale(1.0 / unit))
+    }
+    let terms: Vec<Cx> = []
+    let shrink = AROUND.to_f64()
+    for n in 0..AROUND {
+        let sum = Cx {}
+        for k in 0..AROUND {
+            let back = turn(k, n)
+            sum = sum.add(points[k].mul(Cx { re: back.re, im: -back.im }))
+        }
+        terms.push(sum.scale(1.0 / shrink))
+        shrink *= RING
+    }
+    let rest = terms[AROUND - 2].abs() + terms[AROUND - 1].abs()
+    (if rest < 0.1 { .Some(move terms) } else { .None }, spent)
+}
+
+/// `n` times the angle of the point `k` on the way round.
+priv fn turn(k: u64, n: u64) -> Cx { Cx.unit((k.to_f64() + 0.5) * n.to_f64() * 2.0 * std.f64.PI / AROUND.to_f64()) }
+
+/// The pull at the place `goal` of an outline, starting from a guess.
+priv fn pull_at(terms: [Cx], goal: Cx, guess: Cx) -> Option<Cx> {
+    let pull = guess
+    for _ in 0..8u64 {
+        let value = Cx {}
+        let slope = Cx {}
+        for back in 1..=terms.len() {
+            slope = slope.mul(pull).add(value)
+            value = value.mul(pull).add(terms[terms.len() - back])
+        }
+        let step = value.sub(goal).over(slope)
+        pull = pull.sub(step)
+        if !(pull.abs() < 1.5) { return .None }
+        if step.abs() * terms[1].abs() < 0.02 { return .Some(pull) }
+    }
+    .None
+}
+
+/// The pixels of a tile inside an outline around the one at `at`, as far as they hang together.
+priv fn within(terms: [Cx], at: u64, pull: Cx) -> Vec<u64> {
+    let seen: Vec<bool> = Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false)
+    seen[at] = true
+    let pixels: Vec<u64> = [at]
+    let pulls: Vec<Cx> = [pull]
+    let (x, y) = ((at % TILE_WIDE).to_f64(), (at / TILE_WIDE).to_f64())
+    let next: u64 = 0
+    while next < pixels.len() {
+        let from = pixels[next]
+        let (column, row) = (from % TILE_WIDE, from / TILE_WIDE)
+        let beside: Vec<u64> = []
+        if column > 0 { beside.push(from - 1) }
+        if column + 1 < TILE_WIDE { beside.push(from + 1) }
+        if row > 0 { beside.push(from - TILE_WIDE) }
+        if row + 1 < TILE_WIDE { beside.push(from + TILE_WIDE) }
+        for q in beside {
+            if seen[q] { continue }
+            let goal = Cx { re: (q % TILE_WIDE).to_f64() - x, im: y - (q / TILE_WIDE).to_f64() }
+            if pull_at(terms, goal, pulls[next]) is .Some(found) {
+                if found.abs() < 1.0 {
+                    seen[q] = true
+                    pixels.push(q)
+                    pulls.push(found)
+                }
+            }
+        }
+        next += 1
+    }
+    pixels
 }
 
 /// The pixels of a tile within `reach` of the one at `at`, itself included.
@@ -585,6 +708,7 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
     if on.exponent < -450.0 { return (move known, 0) }
     let Inside { sure, hints } = move known
     let scale = power(on.exponent)
+    let unit = on.pixel * scale
     let count = left.len()
     let stride: u64 = if count % 7919 == 0 { 7907 } else { 7919 }
     let open: Vec<bool> = Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false)
@@ -609,11 +733,22 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
         let shortest = r.shortest(p, any)
         spent += shortest.spent
         let cycle = shortest.cycle ?? any
-        let (reach, took) = r.reach(p, cycle, on.pixel * scale)
-        spent += took
+        let drift = r.drift(p, cycle)
+        spent += cycle.period
         sure[at] = true
-        for q in disc(at, reach) { sure[q] = true }
-        for q in rim(at, reach) { if open[q] && !sure[q] { hints.push(Hint { at: q, z: cycle.z, period: cycle.period }) } }
+        // A part of any size is best filled all at once. Its size in pixels is about one over this.
+        let change = drift.pull.abs() * unit
+        if change < 1.0 / 6.0 && change > 1e-7 {
+            let (outline, took) = r.outline(d, cycle, drift, unit)
+            spent += took
+            if outline is .Some(terms) {
+                for q in within(terms, at, cycle.pull) { sure[q] = true }
+                continue
+            }
+        }
+        let far = reach(cycle, drift, unit)
+        for q in disc(at, far) { sure[q] = true }
+        for q in rim(at, far) { if open[q] && !sure[q] { hints.push(Hint { at: q, z: cycle.z, period: cycle.period }) } }
     }
     (Inside { sure: move sure, hints: [hints[i] for i in next..hints.len()] }, spent)
 }
@@ -667,7 +802,10 @@ priv fn Reference.settle(r: Reference, on: Lattice, home: f64, move out: Vec<Loo
     let left = [l for l in lap.left if !inside.sure[l.at]]
     let stuck = [l for l in lap.back if !inside.sure[l.at]]
     if left.len() + stuck.len() == 0 || cap >= limit || 3 * spent > afford {
-        return Lap { told: [t for t in lap.told], left: joined(left, stuck), back: [], spent }
+        // Before giving up, a few of the rest get a much longer look: the large parts are among them.
+        let rest = joined(left, stuck)
+        let (last, took) = r.explore(on, rest, std.num.min(limit, cap * LONGER), afford / 8 / WALK_COST, move inside)
+        return Lap { told: [t for t in lap.told], left: [l for l in rest if !last.sure[l.at]], back: [], spent: spent + WALK_COST * took }
     }
     let rest = r.settle(on, home, move left, move stuck, std.num.min(limit, cap * 2), limit, afford - spent, move inside)
     Lap { told: joined(lap.told, rest.told), left: [l for l in rest.left], back: [], spent: spent + rest.spent }
