@@ -14,7 +14,7 @@ priv const HOME: f64 = 1e-8
 /// Steps before it is worth looking for points that never escape.
 priv const HASTE: u64 = 600
 /// Single steps, for all its points together, that a tile can usually afford.
-pub const AFFORDED: u64 = 100_000_000
+pub const AFFORDED: u64 = 40_000_000
 /// Leaps and steps that one point may take beside the reference in one go, and what each costs in
 /// single steps.
 priv const TURNS: u64 = 600

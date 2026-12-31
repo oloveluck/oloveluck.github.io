@@ -16,14 +16,12 @@ priv const DEEPEST: f64 = 50000.0
 priv const WIDEST: f64 = -1.3
 /// Tiles below this level need more than ordinary numbers.
 priv const PLAIN: u64 = 30
-/// How many levels wider the tiles are that stand in for missing ones.
-priv const STAND_IN: u64 = 3
 /// Seconds the browser takes to fade a tile in.
-priv const ARRIVAL: f64 = 0.3
+priv const ARRIVAL: f64 = 0.6
 /// Seconds without a hand before the view counts as still.
 priv const STILL: f64 = 0.16
-/// How much more time a tile gets when it is drawn again.
-priv const MORE: u64 = 12
+/// What a tile's first, second and third try may take, in what one can usually afford.
+priv const BUDGETS: [u64; 3] = [1, 8, 30]
 /// How near the pointer the edge must be for a zoom to go exactly where it points, in halves of
 /// the view's shorter side.
 priv const CLOSE_BY: f64 = 0.3
@@ -69,8 +67,8 @@ priv struct Tile {
     shown: bool
     redo: bool
     born: f64
-    /// Asked for a second time, with much more time to spend.
-    again: bool
+    /// How many times it has been asked for. Each try may take longer than the last.
+    tries: u64
     /// Most of it could not be told, so something wider is the better picture.
     poor: bool
     /// Where the set's edge is in it, up from its corner in quarters of its width.
@@ -144,12 +142,12 @@ pub struct Mandelbrot {
 pub fn Mandelbrot.new(width: f64, height: f64, density: f64) -> Mandelbrot {
     let short = std.f64.min(width, height)
     let none: [u32; 1] = [0u32]
-    // Enough for the view three times over.
+    // Enough for the view several times over, so that zooming out finds what zooming in drew.
     let pixels = width * height * density * density
     let m = Mandelbrot {
         half_w: 0.5 * width / short, half_h: 0.5 * height / short, short: short * density,
         re: fixed_shift(none, WHOLE_RE, 0, 4), im: fixed_shift(none, WHOLE_IM, 0, 4), zoom: WHOLE_ZOOM,
-        time: 0.0, tiles: [], room: std.f64.clamp(3.5 * pixels / 65536.0 + 60.0, 90.0, 460.0).to_u64(),
+        time: 0.0, tiles: [], room: std.f64.clamp(4.5 * pixels / 65536.0 + 140.0, 160.0, 500.0).to_u64(),
         wants: [], placed: [], round: 0, changed: true, ready: 0.0,
         ref_re: [], ref_im: [], ref_id: 0, ref_level: 0, hard: false,
         aim_re: [], aim_im: [], loose: false, aim_level: 0, dive: 0,
@@ -289,12 +287,13 @@ priv fn Mandelbrot.arrange(mut m: Mandelbrot) {
     let middle = Cx {}
     let show: Vec<bool> = [false for _ in 0..m.tiles.len()]
     let wide = 4.0 * std.f64.exp2(e.to_f64() - level.to_f64()) / f
-    // Wide tiles first: a few cover the view and its surroundings.
-    let rough = level.saturating_sub(STAND_IN)
-    if rough < level {
-        for c in m.cells(rough, middle, reach_x * 1.4, reach_y * 1.4) {
-            let from = Cx { re: c.x + 4.0 * wide, im: c.y + 4.0 * wide }.sub(m.focus).abs()
-            let _ = m.want(rough, c, from)
+    // The whole view comes into focus in passes, each a sixteenth of the work of the next.
+    for up in [4u64, 2] {
+        if up > level { continue }
+        let half = 0.5 * wide * std.f64.exp2(up.to_f64())
+        for c in m.cells(level - up, middle, reach_x * 1.3, reach_y * 1.3) {
+            let from = Cx { re: c.x + half, im: c.y + half }.sub(m.focus).abs()
+            let _ = m.want(level - up, c, from + if up == 2 { 50.0 } else { 0.0 })
         }
     }
     let here: u64 = 0
@@ -302,28 +301,39 @@ priv fn Mandelbrot.arrange(mut m: Mandelbrot) {
     for c in m.cells(level, middle, reach_x, reach_y) {
         all += 1
         let from = Cx { re: c.x + 0.5 * wide, im: c.y + 0.5 * wide }.sub(m.focus).abs()
-        if m.want(level, c, 100.0 + from) is .Some(i) {
+        if m.want(level, c, 100.0 + from) is .Some(_) {
             here += 1
-            show[i] = true
-            if m.time - m.tiles[i].born > ARRIVAL { continue }
         } else if m.free && m.find(level, c.re, c.im) is .Some(i) {
             // There will be nothing better.
             if m.tiles[i].poor && !m.tiles[i].redo && !m.tiles[i].asked { here += 1 }
         }
-        // Something wider has to show through for now.
-        for up in 1..=std.num.min(level, 14) {
-            let .Some(i) = m.find(level - up, fixed_floor(c.re, level - up), fixed_floor(c.im, level - up)) else { continue }
-            if !m.tiles[i].shown { continue }
-            m.tiles[i].used = m.round
-            show[i] = true
-            if m.time - m.tiles[i].born > ARRIVAL { break }
-        }
     }
     m.ready = here.to_f64() / std.f64.max(1.0, all.to_f64())
-    // Finer ones left from before are better than what stands in, and no worse than the rest.
-    for i in 0..m.tiles.len() {
-        let finer = m.tiles[i].level
-        if finer > level && finer <= level + 2 && m.tiles[i].shown { show[i] = true }
+    // Everything there is, down to a level that covers the view by itself.
+    let whole = false
+    for up in 0..=std.num.min(level, 14) {
+        whole = true
+        for c in m.cells(level - up, middle, reach_x, reach_y) {
+            let there = false
+            if m.find(level - up, c.re, c.im) is .Some(i) {
+                if m.tiles[i].shown {
+                    m.tiles[i].used = m.round
+                    show[i] = true
+                    there = m.time - m.tiles[i].born > ARRIVAL
+                }
+            }
+            whole = whole && there
+        }
+        if whole {
+            // Finer ones left from before help only while the level's own are missing.
+            if up > 0 {
+                for i in 0..m.tiles.len() {
+                    let finer = m.tiles[i].level
+                    if finer > level && finer <= level + 2 && m.tiles[i].shown { show[i] = true }
+                }
+            }
+            break
+        }
     }
     if !m.free {
         // The next level, around where the dive is going.
@@ -387,7 +397,7 @@ pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
         let spot = m.find(w.level, w.re, w.im)
         if spot is .Some(i) { if m.tiles[i].asked || !m.tiles[i].redo { continue } }
         if spot.is_none() {
-            let fresh = Tile { id: m.tiles.len().to_u32(), level: w.level, re: w.re.clone(), im: w.im.clone(), asked: false, shown: false, redo: false, born: 0.0, again: false, poor: false, edge: .None, slow: 1.0, used: m.round }
+            let fresh = Tile { id: m.tiles.len().to_u32(), level: w.level, re: w.re.clone(), im: w.im.clone(), asked: false, shown: false, redo: false, born: 0.0, tries: 0, poor: false, edge: .None, slow: 1.0, used: m.round }
             if m.tiles.len() < m.room {
                 m.tiles.push(move fresh)
                 spot = .Some(m.tiles.len() - 1)
@@ -407,10 +417,10 @@ pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
         }
         let .Some(i) = spot else { return .None }
         m.tiles[i].asked = true
-        m.tiles[i].again = m.tiles[i].redo || m.hard
+        // Where the last ones took a second try, a first would be wasted.
+        m.tiles[i].tries = std.num.max(m.tiles[i].tries + 1, if m.hard { 2 } else { 1 })
         m.tiles[i].redo = false
-        let afford = AFFORDED
-        if m.tiles[i].again { afford *= MORE }
+        let afford = AFFORDED * BUDGETS[std.num.min(m.tiles[i].tries, BUDGETS.len()) - 1]
         let deep = w.level > PLAIN
         if deep { m.refer(w.level) }
         let e = w.level
@@ -450,8 +460,10 @@ pub fn Mandelbrot.done(mut m: Mandelbrot, id: u32, news: TileNews) {
         m.tiles[i].slow = news.slow
         m.tiles[i].edge = if news.edge is .Some(p) { .Some(Cx { re: p.re / 64.0, im: 4.0 - p.im / 64.0 }) } else { .None }
         let level = m.tiles[i].level
-        m.hard = m.tiles[i].again && news.heavy && !m.tiles[i].poor
-        if news.unsure > TILE_WIDE * TILE_WIDE / 100 && !m.tiles[i].again { m.tiles[i].redo = true }
+        m.hard = m.tiles[i].tries > 1 && news.heavy && !m.tiles[i].poor
+        // A second try mostly settles it. Only what still cannot be shown gets a third.
+        let tries = m.tiles[i].tries
+        m.tiles[i].redo = (tries < 2 && news.unsure > TILE_WIDE * TILE_WIDE / 100) || (tries < BUDGETS.len() && m.tiles[i].poor)
         if m.loose && level > m.aim_level && news.edge is .Some(p) {
             let (x, y) = (fixed_gap(m.aim_re, m.tiles[i].re, level), fixed_gap(m.aim_im, m.tiles[i].im, level))
             if x >= 0.0 && x < 4.0 && y >= 0.0 && y < 4.0 {

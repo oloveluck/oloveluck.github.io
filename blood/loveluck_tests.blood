@@ -212,7 +212,7 @@ test "a tile where everything takes thousands of steps is still told" {
     let im: [u32; 5] = [0x00000004u32, 0x0000282au32, 0x40919597u32, 0x079419e8u32, 0x123da659u32]
     let r = Reference.new(re, im, 20000)
     let out: Vec<u8> = Vec.filled<u8>(TILE_WIDE * TILE_WIDE * 4, 0u8)
-    let work = TileWork { level: 33, limit: 166000, deep: true, x: -2.3, y: -1.7, aim_x: 128.0, aim_y: 128.0, afford: AFFORDED * MORE }
+    let work = TileWork { level: 33, limit: 166000, deep: true, x: -2.3, y: -1.7, aim_x: 128.0, aim_y: 128.0, afford: 1_200_000_000 }
     assert draw_tile(work, mut r, mut out.view_of_mut()).unsure < TILE_WIDE * TILE_WIDE / 50
     // It is not black either: hardly any of it is inside.
     let black: u64 = 0
@@ -225,14 +225,14 @@ test "a tile that could not be told is tried again, and never hides a better one
     serve(mut m, 400)
     for _ in 0..10 { m.step(DT, Input { x: 0.1, y: 0.1, present: true, wheel: 0.2 }) }
     let first: u64 = 0
-    let second: u64 = 0
+    let later: u64 = 0
     for _ in 0..400 {
         let .Some(job) = m.claim() else { break }
-        if job.work.afford == AFFORDED { first += 1 } else { second += 1 }
+        if job.work.afford == AFFORDED { first += 1 } else { later += 1 }
         m.done(job.id, TileNews { unsure: TILE_WIDE * TILE_WIDE, slow: 1.0, edge: .None })
     }
-    // Each just twice, the second time with more to spend.
-    assert first > 0 && second == first && m.wants.len() == 0
+    // Each three times and no more, with more to spend each time.
+    assert first > 0 && later == 2 * first && m.wants.len() == 0
     assert covered(m)
     for l in m.layers() { assert !m.tiles[l.picture.to_u64()].poor }
     for _ in 0..60 { m.step(DT, Input {}) }
@@ -457,7 +457,7 @@ test "what is filled in as inside really is" {
         let size = std.f64.exp2(-corner.0)
         let pixel = size / 64.0
         let on = Lattice { left: corner.1 - 1.5 * pixel, top: corner.2 + 4.0 * size + 1.5 * pixel, pixel, exponent: 0.0 }
-        let ends = trace(on, [at for at in 0..TILE_WIDE * TILE_WIDE], 100000, AFFORDED * 12).ends
+        let ends = trace(on, [at for at in 0..TILE_WIDE * TILE_WIDE], 100000, 1_200_000_000).ends
         let inside = [at for at in 0..ends.len() if !ends[at].out && !in_body(on.offset(at))]
         assert inside.len() > 100
         for i in 0..inside.len() / 11 { assert !gets_away(on.offset(inside[i * 11]), 30000) }
