@@ -132,6 +132,10 @@ priv struct Loose {
 
 priv enum Fate { Out(Escape), In, Free(Loose), Unsure }
 
+/// How a point got away.
+@derive(Copy)
+priv struct Told { at: u64, end: Escape }
+
 /// What to call a point that time ran out on. Only the very edge of the set takes so long, so it
 /// is drawn as edge.
 priv fn unsure() -> Escape { Escape { out: true, count: 0.0, light: 1.0, away: 0.0 } }
@@ -156,8 +160,8 @@ priv fn power(e: f64) -> f64 { if e < -1000.0 { 0.0 } else { std.f64.exp2(e) } }
 
 /// Follows the point `offset * 2^exponent` away from the reference, until ordinary numbers will do.
 /// It starts at zero or, if `l` has been under way, wherever near zero that has come to. `pixel` is
-/// scaled like `offset`. A leap or a step takes a turn, which are counted in `spent`.
-priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponent: f64, limit: u64, turns: u64, mut spent: u64) -> Fate {
+/// scaled like `offset`. A leap or a step takes a turn. Returns the turns taken as well.
+priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponent: f64, limit: u64, turns: u64) -> (Fate, u64) {
     let d = offset
     let u = pixel
     let e = exponent
@@ -168,7 +172,7 @@ priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponen
     if n > 0 {
         let size = std.f64.max(std.f64.abs(l.z.re), std.f64.abs(l.z.im))
         // Back at zero exactly, it goes round forever.
-        if size == 0.0 { return .In }
+        if size == 0.0 { return (Fate.In, 0) }
         e = std.f64.floor(std.f64.log2(size))
         let k = power(-e)
         w = l.z.scale(k)
@@ -180,7 +184,6 @@ priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponen
     let last = r.orbit.len() - 1
     let rows = r.rows.len()
     let turn: u64 = 0
-    defer { spent += turn }
     while n < limit && turn < turns {
         turn += 1
         let dz = w.scale(s)
@@ -231,24 +234,30 @@ priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponen
         let z = r.orbit[m].add(step)
         let size = z.re * z.re + z.im * z.im
         let off = step.re * step.re + step.im * step.im
-        if size > FAR { return .Out(escaped(n.to_f64(), z, p.scale(s))) }
+        if size > FAR { return (Fate.Out(escaped(n.to_f64(), z, p.scale(s))), turn) }
         if off > ALONE {
-            return .Free(Loose { z, slope: p.scale(s), n, ..l })
+            return (Fate.Free(Loose { z, slope: p.scale(s), n, ..l }), turn)
         }
         if size < off || m >= last {
             // Nearer to the start of the reference than to where it is now: begin it again.
-            if s == 0.0 { return .In }
+            if s == 0.0 { return (Fate.In, turn) }
             w = z.scale(1.0 / s)
             m = 0
         }
     }
-    .Unsure
+    (Fate.Unsure, turn)
 }
 
-/// Goes on with points in ordinary numbers, two at a time. Those undecided after `limit` steps are
-/// added to `left`, and those that come within `home` (squared) of zero to `back`. Returns the
-/// steps taken, over all of them.
-priv fn linger(work: [Loose], limit: u64, home: f64, mut ends: Vec<Escape>, mut left: Vec<Loose>, mut back: Vec<Loose>) -> u64 {
+/// What came of some points: how those that got away did, which are not told yet, which are back near
+/// zero, and the steps all of that took.
+priv struct Lap { told: Vec<Told>, left: Vec<Loose>, back: Vec<Loose>, spent: u64 }
+
+/// Goes on with points in ordinary numbers, two at a time, until they get away, come within `home`
+/// (squared) of zero, or have taken `limit` steps.
+priv fn linger(work: [Loose], limit: u64, home: f64) -> Lap {
+    let told: Vec<Told> = []
+    let left: Vec<Loose> = []
+    let back: Vec<Loose> = []
     let none = work.len()
     let who: [u64; 2] = [none, none]
     let ns: [u64; 2] = [0, 0]
@@ -291,7 +300,7 @@ priv fn linger(work: [Loose], limit: u64, home: f64, mut ends: Vec<Escape>, mut 
             live = true
             most = std.num.min(most, limit.saturating_sub(ns[i]))
         }
-        if !live { return spent }
+        if !live { return Lap { told: move told, left: move left, back: move back, spent } }
         x = std.simd.f64x2.from_array(ax)
         y = std.simd.f64x2.from_array(ay)
         px = std.simd.f64x2.from_array(apx)
@@ -327,7 +336,7 @@ priv fn linger(work: [Loose], limit: u64, home: f64, mut ends: Vec<Escape>, mut 
                 z: Cx { re: x.lane(i), im: y.lane(i) }, slope: Cx { re: px.lane(i), im: py.lane(i) }, n: ns[i], ..work[who[i]]
             }
             if (gone >> bit) & 1u32 == 1u32 {
-                ends[l.at] = escaped(l.n.to_f64(), l.z, l.slope)
+                told.push(Told { at: l.at, end: escaped(l.n.to_f64(), l.z, l.slope) })
             } else if (near_home >> bit) & 1u32 == 1u32 {
                 back.push(l)
             } else if ns[i] >= limit {
@@ -347,237 +356,278 @@ priv fn in_body(c: Cx) -> bool {
 
 /// Where a tile's pixels are, from its reference.
 @derive(Copy)
-priv struct Lattice { left: f64, top: f64, pixel: f64, exponent: f64 }
+pub struct Lattice { left: f64, top: f64, pixel: f64, exponent: f64 }
 
 priv fn Lattice.offset(l: Lattice, at: u64) -> Cx {
     Cx { re: l.left + (at % TILE_WIDE).to_f64() * l.pixel, im: l.top - (at / TILE_WIDE).to_f64() * l.pixel }
 }
 
-/// Goes `steps` round from `start`, near zero, for the point `c`, which is `d` from the reference.
-/// Returns where that ends and how much a nudge to the start has grown. It leaps where it
-/// can, unless it is `noting` in `lows` each step that comes nearer zero than all before.
-priv fn Reference.walk(r: Reference, start: Cx, c: Cx, d: Cx, steps: u64, noting: bool, mut lows: Vec<u64>) -> (Cx, Cx) {
-    let grown = Cx { re: 1.0 }
-    let least = 1e9
+/// Where a pixel is in the plane and from the reference, both in ordinary numbers.
+@derive(Copy)
+priv struct Place { c: Cx, d: Cx }
+
+/// The longest leap from step `m` of the reference that holds for the difference `w` and is no
+/// longer than `most`, with its length: zero when there is none.
+@inline
+priv fn Reference.leap(r: Reference, m: u64, w: Cx, most: u64) -> (Leap, u64) {
+    let leap = Leap { a: Cx {}, b: Cx {}, reach: 0.0 }
+    let length: u64 = 0
+    if m == 0 { return (leap, length) }
+    let near = w.re * w.re + w.im * w.im
+    let j = m - 1
+    for row in 0..r.rows.len().saturating_sub(1) {
+        let k = r.rows[row] + (j >> row)
+        if (1 << row) > most || k >= r.rows[row + 1] || near >= r.leaps[k].reach { break }
+        leap = r.leaps[k]
+        length = 1 << row
+        if (j >> row) & 1 == 1 { break }
+    }
+    (leap, length)
+}
+
+/// Where a point is on its way round: `w` from step `m` of the reference, so at `z`, and how much a
+/// nudge to its start has grown.
+@derive(Copy)
+priv struct Walker { z: Cx, w: Cx, m: u64 = 0, grown: Cx = Cx { re: 1.0 } }
+
+/// The point after at least one and at most `most` more steps, and how many it was.
+@inline
+priv fn Reference.onward(r: Reference, p: Place, at: Walker, most: u64) -> (Walker, u64) {
     let last = r.orbit.len().saturating_sub(1)
-    let rows = r.rows.len()
-    let z = start
-    let w = start
-    let m: u64 = 0
+    if last < 2 {
+        let z = at.z.mul(at.z).add(p.c)
+        return (Walker { z, w: z, grown: at.grown.mul(at.z.scale(2.0)) }, 1)
+    }
+    let (leap, length) = r.leap(at.m, at.w, most)
+    let z0 = r.orbit[at.m]
+    let w = if length > 0 { leap.a.mul(at.w).add(leap.b.mul(p.d)) } else { z0.scale(2.0).add(at.w).mul(at.w).add(p.d) }
+    let grown = at.grown.mul(if length > 0 { leap.a } else { z0.add(at.w).scale(2.0) })
+    let took = std.num.max(1, length)
+    let m = at.m + took
+    let z = r.orbit[m].add(w)
+    // Nearer to the start of the reference than to where it is now: begin it again.
+    let anew = z.re * z.re + z.im * z.im < w.re * w.re + w.im * w.im || m >= last
+    (Walker { z, w: if anew { z } else { w }, m: if anew { 0 } else { m }, grown }, took)
+}
+
+/// The point that sets out from `start`, near zero, after `steps` steps.
+priv fn Reference.walk(r: Reference, p: Place, start: Cx, steps: u64) -> Walker {
+    let at = Walker { z: start, w: start }
     let n: u64 = 0
-    while n < steps {
-        if last < 2 {
-            grown = grown.mul(z.scale(2.0))
-            z = z.mul(z).add(c)
-            n += 1
-        } else {
-            let leap = Leap { a: Cx {}, b: Cx {}, reach: 0.0 }
-            let length: u64 = 0
-            if m > 0 && !noting {
-                let near = w.re * w.re + w.im * w.im
-                let j = m - 1
-                let row: u64 = 0
-                while row + 1 < rows && n + (1 << row) <= steps {
-                    let k = r.rows[row] + (j >> row)
-                    if k >= r.rows[row + 1] { break }
-                    let g = r.leaps[k]
-                    if near >= g.reach { break }
-                    leap = g
-                    length = 1 << row
-                    if (j >> row) & 1 == 1 { break }
-                    row += 1
-                }
-            }
-            if length > 0 {
-                w = leap.a.mul(w).add(leap.b.mul(d))
-                grown = grown.mul(leap.a)
-                m += length
-                n += length
-            } else {
-                let z0 = r.orbit[m]
-                grown = grown.mul(z0.add(w).scale(2.0))
-                w = z0.scale(2.0).add(w).mul(w).add(d)
-                m += 1
-                n += 1
-            }
-            z = r.orbit[m].add(w)
-            if z.re * z.re + z.im * z.im < w.re * w.re + w.im * w.im || m >= last {
-                w = z
-                m = 0
-            }
-        }
-        let size = z.re * z.re + z.im * z.im
-        if size > FAR { break }
-        if noting && size < least {
+    while n < steps && at.z.abs() < 32.0 {
+        let (next, took) = r.onward(p, at, steps - n)
+        at = next
+        n += took
+    }
+    at
+}
+
+/// The steps, of the first `steps`, that come nearer to zero than all before them.
+priv fn Reference.lows(r: Reference, p: Place, steps: u64) -> Vec<u64> {
+    let lows: Vec<u64> = []
+    let at = Walker { z: Cx {}, w: Cx {} }
+    let least = 1e9
+    for n in 1..=steps {
+        let (next, _) = r.onward(p, at, 1)
+        at = next
+        let size = at.z.abs()
+        if size > 32.0 { break }
+        if size < least {
             least = size
             lows.push(n)
         }
     }
-    (z, grown)
+    lows
 }
 
-/// Finds the point near `start` that `period` steps bring back to itself, and how much a nudge to
-/// it grows on the way: under 1, everything around falls into that cycle.
-priv fn Reference.cycle(r: Reference, start: Cx, c: Cx, d: Cx, period: u64, mut spent: u64) -> Option<(Cx, Cx)> {
+/// A cycle that everything around it falls into: a point on it, its length, and what a nudge
+/// shrinks by each time round.
+@derive(Copy)
+priv struct Cycle { z: Cx, period: u64, pull: Cx }
+
+/// The answer to a question, if there is one, and the steps it took to find out.
+@derive(Copy)
+priv struct Answer { cycle: Option<Cycle> = .None, spent: u64 = 0 }
+
+/// The point near `start` that `period` steps bring back to itself, by Newton's method, if it draws
+/// others in.
+priv fn Reference.cycle(r: Reference, p: Place, start: Cx, period: u64) -> Answer {
     let z = start
-    let none: Vec<u64> = []
-    for _ in 0..12 {
-        let (end, grown) = r.walk(z, c, d, period, false, mut none)
-        spent += period
-        let off = end.sub(z)
-        let by = grown.sub(Cx { re: 1.0 })
+    for round in 1..=12u64 {
+        let end = r.walk(p, z, period)
+        let off = end.z.sub(z)
+        let by = end.grown.sub(Cx { re: 1.0 })
         let size = by.re * by.re + by.im * by.im
-        if !(size > 1e-20) || !(size < 1e200) || end.abs() > 30.0 { return .None }
+        let spent = round * period
+        if !(size > 1e-20) || !(size < 1e200) || end.z.abs() > 30.0 { return Answer { spent } }
         let step = Cx { re: (off.re * by.re + off.im * by.im) / size, im: (off.im * by.re - off.re * by.im) / size }
         z = z.sub(step)
-        if step.abs() <= 1e-9 * z.abs() + 1e-300 { return .Some((z, grown)) }
+        if step.abs() <= 1e-9 * z.abs() + 1e-300 {
+            let found = end.grown.abs() < 1.0
+            return Answer { cycle: if found { .Some(Cycle { z, period, pull: end.grown }) } else { .None }, spent }
+        }
         // Far from where it began it would be another cycle's.
-        if z.abs() > 3.0 { return .None }
+        if z.abs() > 3.0 { return Answer { spent } }
     }
-    .None
+    Answer { spent: 12 * period }
 }
 
-/// Marks those of the points `left` that lie inside the set, by the cycles they fall into, for up to
-/// `afford` steps. How strongly a cycle attracts maps its whole part of the set onto a disc, so one
-/// point also tells how far around it is sure to be inside. Returns the steps spent.
-priv fn fill_inside(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: u64, mut sure: Vec<bool>, mut known: Vec<u64>) -> u64 {
-    let scale = power(on.exponent)
+/// The first of `periods` that is the length of a cycle the point falls into.
+priv fn Reference.first_cycle(r: Reference, p: Place, periods: [u64]) -> Answer {
+    let spent: u64 = 0
+    for period in periods {
+        let answer = r.cycle(p, r.walk(p, Cx {}, period).z, period)
+        spent += period + answer.spent
+        if answer.cycle.is_some() { return Answer { spent, ..answer } }
+    }
+    Answer { spent }
+}
+
+/// How many pixels around the point, which falls into `cycle`, are sure to do so too. The pull maps
+/// their whole part of the set onto a disc, so how it changes a few pixels away tells how far the
+/// rim is, within a factor of 4.
+priv fn Reference.reach(r: Reference, p: Place, cycle: Cycle, pixel: f64) -> (f64, u64) {
+    let aside = Cx { re: 3.0 * pixel }
+    let beside = r.cycle(Place { c: p.c.add(aside), d: p.d.add(aside) }, cycle.z, cycle.period)
+    let .Some(other) = beside.cycle else { return (0.0, beside.spent) }
+    let change = std.f64.max(1e-6, other.pull.sub(cycle.pull).abs()) / 3.0
+    (std.f64.min(400.0, 0.25 * (1.0 - cycle.pull.re * cycle.pull.re - cycle.pull.im * cycle.pull.im) / change), beside.spent)
+}
+
+/// The pixels of a tile within `reach` of the one at `at`, itself included.
+priv fn disc(at: u64, reach: f64) -> Vec<u64> {
+    let (x, y) = ((at % TILE_WIDE).to_f64(), (at / TILE_WIDE).to_f64())
+    let most = (TILE_WIDE - 1).to_f64()
+    let pixels: Vec<u64> = []
+    for row in std.f64.max(0.0, std.f64.ceil(y - reach)).to_u64()..=std.f64.min(most, std.f64.floor(y + reach)).to_u64() {
+        let up = row.to_f64() - y
+        let half = std.f64.sqrt(std.f64.max(0.0, reach * reach - up * up))
+        for column in std.f64.max(0.0, std.f64.ceil(x - half)).to_u64()..=std.f64.min(most, std.f64.floor(x + half)).to_u64() {
+            pixels.push(row * TILE_WIDE + column)
+        }
+    }
+    pixels
+}
+
+/// The pixels known to be inside the set, and the lengths of the cycles they fall into, the last
+/// found first.
+priv struct Inside { sure: Vec<bool>, periods: Vec<u64> }
+
+/// `known`, and what else can be learned about the inside from the points `left` in about `afford`
+/// steps, with the steps it took. Points are taken in a scattered order, so that the first few find
+/// the large parts.
+priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: u64, move known: Inside) -> (Inside, u64) {
     // Too deep for the plain numbers used here.
-    if on.exponent < -450.0 { return 0 }
+    if on.exponent < -450.0 { return (move known, 0) }
+    let Inside { sure, periods } = move known
+    let scale = power(on.exponent)
+    let count = left.len()
+    let stride: u64 = if count % 7919 == 0 { 7907 } else { 7919 }
     let spent: u64 = 0
     let missed: u64 = 0
-    let count = left.len()
-    // In a scattered order, so that the first few find the large parts.
-    let stride: u64 = if count % 7919 == 0 { 7907 } else { 7919 }
     for k in 0..count {
         if spent > afford || missed > 250 { break }
         let l = left[(k * stride) % count]
         if sure[l.at] { continue }
-        let d = on.offset(l.at).scale(scale)
-        let found: Option<(Cx, Cx)> = .None
-        let period: u64 = 0
-        let none: Vec<u64> = []
-        // The cycle its neighbors fall into, most likely. The last one that worked comes last.
-        for back in 0..std.num.min(3, known.len()) {
-            let p = known[known.len() - 1 - back]
-            let (start, _) = r.walk(Cx {}, l.c, d, p, false, mut none)
-            spent += p
-            if r.cycle(start, l.c, d, p, mut spent) is .Some(hit) {
-                if hit.1.abs() < 1.0 {
-                    found = .Some(hit)
-                    period = p
-                    break
-                }
-            }
+        let p = Place { c: l.c, d: on.offset(l.at).scale(scale) }
+        // Most likely the cycle its neighbors fall into. Else its length is one of the steps that
+        // came nearest zero.
+        let answer = r.first_cycle(p, [q for q in periods.iter().take(3)])
+        spent += answer.spent
+        if answer.cycle.is_none() && (missed < 40 || missed % 8 == 0) {
+            answer = r.first_cycle(p, r.lows(p, cap))
+            spent += cap + answer.spent
         }
-        if found.is_none() && (missed < 40 || missed % 8 == 0) {
-            // The length of its cycle is one of the steps that came nearest zero so far.
-            let lows: Vec<u64> = []
-            let _ = r.walk(Cx {}, l.c, d, cap, true, mut lows)
-            spent += cap
-            for p in lows {
-                if known.contains(p) { continue }
-                let (start, _) = r.walk(Cx {}, l.c, d, p, false, mut none)
-                spent += p
-                let .Some(hit) = r.cycle(start, l.c, d, p, mut spent) else { continue }
-                if hit.1.abs() < 1.0 {
-                    found = .Some(hit)
-                    period = p
-                    known.push(p)
-                    break
-                }
-            }
-        }
-        let .Some((z, pull)) = found else {
+        let .Some(cycle) = answer.cycle else {
             missed += 1
             continue
         }
         missed = 0
+        if !periods.contains(cycle.period) { periods.insert(0, cycle.period) }
+        let (reach, took) = r.reach(p, cycle, l.unit)
+        spent += took
+        for at in disc(l.at, reach) { sure[at] = true }
         sure[l.at] = true
-        // How the pull changes a few pixels away gives the distance to the rim, within a factor of 4.
-        let aside = Cx { re: 3.0 * on.pixel * scale }
-        let near_c = if r.orbit.len() < 3 { Cx { re: l.c.re + 3.0 * l.unit, im: l.c.im } } else { l.c.add(aside) }
-        let .Some((_, other)) = r.cycle(z, near_c, d.add(aside), period, mut spent) else { continue }
-        let change = std.f64.max(1e-6, other.sub(pull).abs()) / 3.0
-        let reach = std.f64.min(400.0, 0.25 * (1.0 - pull.re * pull.re - pull.im * pull.im) / change)
-        if reach < 1.0 { continue }
-        let (x, y) = ((l.at % TILE_WIDE).to_f64(), (l.at / TILE_WIDE).to_f64())
-        let most = (TILE_WIDE - 1).to_f64()
-        let top = std.f64.max(0.0, std.f64.ceil(y - reach)).to_u64()
-        let bottom = std.f64.min(most, std.f64.floor(y + reach)).to_u64()
-        for row in top..=bottom {
-            let up = row.to_f64() - y
-            let half = std.f64.sqrt(std.f64.max(0.0, reach * reach - up * up))
-            let from = std.f64.max(0.0, std.f64.ceil(x - half)).to_u64()
-            let to = std.f64.min(most, std.f64.floor(x + half)).to_u64()
-            for column in from..=to { sure[row * TILE_WIDE + column] = true }
-        }
     }
-    spent
+    (Inside { sure: move sure, periods: move periods }, spent)
 }
 
-/// Settles points for good, or as many as `afford` steps will do. Beside the reference they go in
-/// leaps, and in single steps when they have strayed too far for that, until they come back near
-/// zero. `back` are those at zero, `free` those that have strayed. Everyone gets a little longer
-/// each time round, so whatever is left at the end is what takes longest, wherever it is. Returns the
-/// steps spent.
-priv fn settle(r: Reference, on: Lattice, home: f64, move free: Vec<Loose>, move back: Vec<Loose>, limit: u64, afford: u64, mut ends: Vec<Escape>) -> u64 {
-    let out = move free
-    let near = move back
-    let cap = HASTE
+/// Goes on with points, `out` on their own and `near` close to zero, until each gets away or has
+/// taken `cap` steps on its own. Beside the reference they go in leaps, and in single steps when
+/// they have strayed too far for that, until they come back near zero. Those that never stray are
+/// returned as `back`.
+priv fn Reference.lap(r: Reference, on: Lattice, home: f64, move out: Vec<Loose>, move near: Vec<Loose>, cap: u64, limit: u64) -> Lap {
+    let told: Vec<Told> = []
+    let left: Vec<Loose> = []
+    let stuck: Vec<Loose> = []
     let spent: u64 = 0
-    let sure: Vec<bool> = Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false)
-    let known: Vec<u64> = []
-    loop {
-        let begun = spent
-        let left: Vec<Loose> = []
-        // Those that never strayed from the reference, to be followed for longer from where they began.
-        let stuck: Vec<Loose> = []
-        while out.len() + near.len() > 0 {
-            let turns: u64 = 0
-            for l in near {
-                match r.follow(l, on.offset(l.at), on.pixel, on.exponent, limit, TURNS * (cap / HASTE), mut turns) {
-                    .Out(end) => { ends[l.at] = end }
-                    .In => {}
-                    .Unsure => stuck.push(l)
-                    .Free(l) => out.push(l)
-                }
+    while out.len() + near.len() > 0 {
+        for l in near {
+            let (fate, turns) = r.follow(l, on.offset(l.at), on.pixel, on.exponent, limit, TURNS * std.num.max(1, cap / HASTE))
+            spent += turns * TURN_COST
+            match fate {
+                .Out(end) => told.push(Told { at: l.at, end })
+                .In => {}
+                .Unsure => stuck.push(l)
+                .Free(l) => out.push(l)
             }
-            let again: Vec<Loose> = []
-            spent += turns * TURN_COST + linger(out, cap, home, mut ends, mut left, mut again)
-            out = []
-            near = move again
         }
-        if left.len() + stuck.len() > 0 {
-            // Nothing takes longer than what never leaves, so look for that before going on.
-            let most = (spent - begun) / 4 + 200_000
-            let all: Vec<Loose> = [l for l in left]
-            for l in stuck { all.push(l) }
-            spent += WALK_COST * fill_inside(r, on, all, cap, most / WALK_COST, mut sure, mut known)
-            left = [l for l in left if !sure[l.at]]
-            stuck = [l for l in stuck if !sure[l.at]]
-        }
-        if left.len() + stuck.len() == 0 { return spent }
-        if cap >= limit || spent + 2 * (spent - begun) > afford {
-            for l in left { ends[l.at] = unsure() }
-            for l in stuck { ends[l.at] = unsure() }
-            return spent
-        }
-        cap = std.num.min(limit, cap * 2)
-        out = move left
-        near = move stuck
+        let alone = linger(out, cap, home)
+        spent += alone.spent
+        for t in alone.told { told.push(t) }
+        for l in alone.left { left.push(l) }
+        out = []
+        near = [l for l in alone.back]
     }
+    Lap { told: move told, left: move left, back: move stuck, spent }
 }
 
-/// What becomes of points of the plane, `unit` apart, that ordinary numbers can tell apart. Returns
-/// the steps spent on the harder ones.
-pub fn trace(points: [Cx], unit: f64, limit: u64, afford: u64, mut ends: Vec<Escape>) -> u64 {
-    let work: Vec<Loose> = []
-    for at in 0..points.len() {
-        if !in_body(points[at]) { work.push(Loose { at, c: points[at], unit }) }
+/// What becomes of points, given `cap` steps each and then twice that for those not told yet, until
+/// `afford` runs out. So whatever is not told in the end is what takes longest, wherever it is; it
+/// is returned as `left`. Nothing takes longer than what never gets away, so each time round that
+/// is looked for as well.
+priv fn Reference.settle(r: Reference, on: Lattice, home: f64, move out: Vec<Loose>, move near: Vec<Loose>, cap: u64, limit: u64, afford: u64, move known: Inside) -> Lap {
+    let lap = r.lap(on, home, move out, move near, cap, limit)
+    if lap.left.len() + lap.back.len() == 0 { return lap }
+    let all = lap.left.concat(lap.back)
+    let (inside, looked) = r.explore(on, all, cap, (lap.spent / 4 + 200_000) / WALK_COST, move known)
+    let spent = lap.spent + WALK_COST * looked
+    let left = [l for l in lap.left if !inside.sure[l.at]]
+    let stuck = [l for l in lap.back if !inside.sure[l.at]]
+    if left.len() + stuck.len() == 0 || cap >= limit || 3 * spent > afford {
+        return Lap { told: [t for t in lap.told], left: left.concat(stuck), back: [], spent }
     }
-    let none: Vec<Loose> = []
-    settle(Reference.none(), Lattice { left: 0.0, top: 0.0, pixel: unit, exponent: 0.0 }, 0.0, move work, move none, limit, afford, mut ends)
+    let rest = r.settle(on, home, move left, move stuck, std.num.min(limit, cap * 2), limit, afford - spent, move inside)
+    Lap { told: lap.told.concat(rest.told), left: [l for l in rest.left], back: [], spent: spent + rest.spent }
+}
+
+/// How `count` points end, and the steps the harder ones took.
+pub struct Ends { pub ends: Vec<Escape>, pub spent: u64 }
+
+/// The end of each point, given what came of those that were not known to be inside.
+priv fn ends_of(count: u64, lap: Lap) -> Ends {
+    let ends: Vec<Escape> = Vec.filled<Escape>(count, Escape { out: false, count: 0.0, light: 1.0, away: 1e9 })
+    for t in lap.told { ends[t.at] = t.end }
+    for l in lap.left { ends[l.at] = unsure() }
+    Ends { ends: move ends, spent: lap.spent }
+}
+
+priv fn nothing_known() -> Inside { Inside { sure: Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false), periods: [] } }
+
+/// What becomes of points of the plane, `unit` apart, that ordinary numbers can tell apart.
+pub fn trace(points: [Cx], unit: f64, limit: u64, afford: u64) -> Ends {
+    let work = [Loose { at, c: points[at], unit } for at in 0..points.len() if !in_body(points[at])]
+    let on = Lattice { left: 0.0, top: 0.0, pixel: unit, exponent: 0.0 }
+    let none = Reference.none()
+    ends_of(points.len(), none.settle(on, 0.0, move work, [], std.num.min(limit, HASTE), limit, afford, nothing_known()))
+}
+
+/// What becomes of the pixels of a tile beside a reference.
+pub fn Reference.trace(r: Reference, on: Lattice, limit: u64, afford: u64) -> Ends {
+    let size = power(on.exponent)
+    let count = TILE_WIDE * TILE_WIDE
+    let all = [Loose { at, c: r.c.add(on.offset(at).scale(size)), unit: on.pixel * size } for at in 0..count]
+    ends_of(count, r.settle(on, HOME, [], move all, std.num.min(limit, HASTE), limit, afford, nothing_known()))
 }
 
 /// Pixels across a tile, and the extra ones around it that hide the seams.
@@ -601,30 +651,21 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
     let count = TILE_WIDE * TILE_WIDE
     let none = TileNews { unsure: 0, slow: 1.0, edge: .None }
     if out.len() < count * 4 { return none }
-    let blank = Escape { out: false, count: 0.0, light: 1.0, away: 1e9 }
-    let ends: Vec<Escape> = Vec.filled<Escape>(count, blank)
     let pixel = 4.0 / TILE.to_f64()
-    let left = work.x + (0.5 - APRON.to_f64()) * pixel
-    let top = work.y + 4.0 - (0.5 - APRON.to_f64()) * pixel
-    let spent: u64 = 0
+    let inset = (0.5 - APRON.to_f64()) * pixel
     if work.deep {
         if reference.orbit.len() < 2 { return none }
         let most = std.f64.max(std.f64.abs(work.x), std.f64.abs(work.y)) + 5.0
         reference.prepare(std.f64.log2(most) + 0.5 - work.level.to_f64())
-        let e = -work.level.to_f64()
-        let size = power(e)
-        let on = Lattice { left, top, pixel, exponent: e }
-        let all = [Loose { at, c: reference.c.add(on.offset(at).scale(size)), unit: pixel * size } for at in 0..count]
-        let strayed: Vec<Loose> = []
-        spent = settle(reference, on, HOME, move strayed, move all, work.limit, work.afford, mut ends)
-    } else {
-        let size = std.f64.exp2(-work.level.to_f64())
-        let unit = pixel * size
-        let x0 = work.x + (0.5 - APRON.to_f64()) * unit
-        let y0 = work.y + 4.0 * size - (0.5 - APRON.to_f64()) * unit
-        let points = [Cx { re: x0 + (at % TILE_WIDE).to_f64() * unit, im: y0 - (at / TILE_WIDE).to_f64() * unit } for at in 0..count]
-        spent = trace(points, unit, work.limit, work.afford, mut ends)
     }
+    let size = std.f64.exp2(-work.level.to_f64())
+    let traced = if work.deep {
+        reference.trace(Lattice { left: work.x + inset, top: work.y + 4.0 - inset, pixel, exponent: -work.level.to_f64() }, work.limit, work.afford)
+    } else {
+        let on = Lattice { left: work.x + inset * size, top: work.y + (4.0 - inset) * size, pixel: pixel * size, exponent: 0.0 }
+        trace([on.offset(at) for at in 0..count], on.pixel, work.limit, work.afford)
+    }
+    let Ends { ends, spent } = move traced
     let palette = mandelbrot_palette()
     let news = TileNews { heavy: spent > AFFORDED, ..none }
     let nearest = 1e18

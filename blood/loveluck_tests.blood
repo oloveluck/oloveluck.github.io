@@ -89,20 +89,17 @@ test "the degree climbs to six and returns without a jump" {
 }
 
 test "points of the Mandelbrot set are told from the rest" {
-    let blank = Escape { out: false, count: 0.0, light: 0.0, away: 0.0 }
     // In the body, far outside, in a bulb, just outside near the antenna's tip, and one on each
     // side of the seam between the body and a bulb.
     let points = [
         Cx { re: -0.1, im: 0.1 }, Cx { re: 1.0, im: 1.0 }, Cx { re: -0.12, im: 0.75 }, Cx { re: 0.4, im: 0.4 }, Cx { re: 0.40001, im: 0.4 },
         Cx { re: -0.7435, im: 0.1314 }, Cx { re: -1.31, im: 0.0 }, Cx { re: 0.2501, im: 0.0 },
     ]
-    let ends: Vec<Escape> = Vec.filled<Escape>(8, blank)
-    let _ = trace(points, 1e-3, 100000, AFFORDED, mut ends)
+    let ends = trace(points, 1e-3, 100000, AFFORDED).ends
     let outside = [false, true, false, true, true, true, false, true]
     for i in 0..8u64 { assert ends[i].out == outside[i] }
     // One that time ran out on counts as edge.
-    let hasty: Vec<Escape> = Vec.filled<Escape>(8, blank)
-    let _ = trace(points, 1e-3, 100, AFFORDED, mut hasty)
+    let hasty = trace(points, 1e-3, 100, AFFORDED).ends
     assert hasty[7].out && hasty[7].away == 0.0 && !hasty[0].out && hasty[1].count == ends[1].count
     // It takes about pi over the square root of the distance to squeeze past the cusp.
     assert near(ends[7].count, std.f64.PI / 0.01, 12.0)
