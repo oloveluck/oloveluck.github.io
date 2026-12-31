@@ -8,7 +8,7 @@ priv const FAR: f64 = 1000.0
 /// How fast a point may move per pixel before it is sure to be edge. As long as a point stays small
 /// all around, out to some distance, it cannot move faster than about 8 over that distance (Cauchy's
 /// estimate), so this fast the set is within a few hundredths of a pixel, however it ends.
-priv const STEEP: f64 = 200.0
+priv const TOO_FAST: f64 = 200.0
 /// Relative error a leap may make.
 priv const SLACK: f64 = 6e-8
 /// Beyond this difference (squared), a pixel goes on alone with ordinary numbers.
@@ -245,7 +245,7 @@ priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponen
         let off = step.re * step.re + step.im * step.im
         if size > FAR { return (Fate.Out(escaped(n.to_f64(), z, p.scale(s))), turn) }
         let grown = p.abs() * s
-        if grown > STEEP { return (Fate.Out(edge(n, grown)), turn) }
+        if grown > TOO_FAST { return (Fate.Out(edge(n, grown)), turn) }
         if off > ALONE {
             return (Fate.Free(Loose { z, slope: p.scale(s), n, ..l }), turn)
         }
@@ -275,7 +275,7 @@ priv fn linger(work: [Loose], limit: u64, home: f64) -> Lap {
     let next: u64 = 0
     let zero = std.simd.f64x2.splat(0.0)
     let bail = std.simd.f64x2.splat(FAR)
-    let steep = std.simd.f64x2.splat(STEEP * STEEP)
+    let steep = std.simd.f64x2.splat(TOO_FAST * TOO_FAST)
     let (x, y, px, py, cx, cy, u) = (zero, zero, zero, zero, zero, zero, zero)
     let inner = std.simd.f64x2.splat(home)
     let spent: u64 = 0
