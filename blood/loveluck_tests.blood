@@ -296,8 +296,8 @@ test "a long try waits for a patient hand and a view at rest" {
         assert job.work.afford <= AFFORDED * 8
         m.done(job.id, flat)
     }
-    for _ in 0..60 { m.step(DT, Input { x: 0.1, y: 0.1, present: true }) }
-    m.arrange()
+    m.step(DT, Input { x: 0.1, y: 0.1, present: true, wheel: 0.001 })
+    for _ in 0..60 { m.step(DT, Input {}) }
     for _ in 0..400 {
         let .Some(job) = m.claim(true) else { break }
         if job.work.afford > AFFORDED * 8 { long += 1 }
