@@ -401,7 +401,7 @@ pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
         let deep = w.level > PLAIN
         if deep { m.refer(w.level) }
         let e = w.level
-        let (aim_x, aim_y) = if m.aim_re.len() == 0 { (128.0, 128.0) } else {
+        let (aim_x, aim_y): (f64, f64) = if m.aim_re.len() == 0 { (128.0f64, 128.0f64) } else {
             (fixed_gap(m.aim_re, w.re, e) * 64.0, 256.0 - fixed_gap(m.aim_im, w.im, e) * 64.0)
         }
         let x = if deep { fixed_gap(w.re, m.ref_re, e) } else { fixed_to_f64(w.re) - 4.0 }
