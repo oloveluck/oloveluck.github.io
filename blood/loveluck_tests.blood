@@ -88,15 +88,21 @@ test "the degree climbs to six and returns without a jump" {
     }
 }
 
-test "the Mandelbrot pair knows inside from outside" {
-    let (ends, _) = mandelbrot_pair([-0.1, 1.0], [0.1, 1.0], 500, 1e-3)
-    assert !ends[0].out && ends[1].out && ends[1].away > 1.0
-    // Not in the parts named outright, but it circles forever, which a repeat gives away.
-    let (caught, steps) = mandelbrot_pair([-0.12, -0.12], [0.75, 0.75], 100000, 1e-6)
-    assert !caught[0].out && steps < 20000
-    // A step count is smooth: neighbours differ by little.
-    let (a, _) = mandelbrot_pair([0.4, 0.40001], [0.4, 0.4], 500, 1e-3)
-    assert near(a[0].count, a[1].count, 0.01)
+test "points of the Mandelbrot set are told from the rest" {
+    let blank = Escape { out: false, count: 0.0, light: 0.0, away: 0.0 }
+    // In the body, far outside, in a bulb, just outside near the antenna's tip, and one on each
+    // side of the seam between the body and a bulb.
+    let points = [
+        Cx { re: -0.1, im: 0.1 }, Cx { re: 1.0, im: 1.0 }, Cx { re: -0.12, im: 0.75 }, Cx { re: 0.4, im: 0.4 }, Cx { re: 0.40001, im: 0.4 },
+        Cx { re: -0.7435, im: 0.1314 }, Cx { re: -1.31, im: 0.0 }, Cx { re: 0.2501, im: 0.0 },
+    ]
+    let ends: Vec<Escape> = Vec.filled<Escape>(8, blank)
+    trace(points, 1e-3, 100000, mut ends)
+    let outside = [false, true, false, true, true, true, false, true]
+    for i in 0..8u64 { assert ends[i].out == outside[i] }
+    // It takes about pi over the square root of the distance to squeeze past the cusp.
+    assert near(ends[7].count, std.f64.PI / 0.01, 12.0)
+    assert ends[3].away > 1.0 && near(ends[3].count, ends[4].count, 0.01)
 }
 
 test "the quick logarithm is close to the real one" {
@@ -110,7 +116,7 @@ test "the quick logarithm is close to the real one" {
 priv fn serve(mut m: Mandelbrot, most: u64) {
     for _ in 0..most {
         let .Some(job) = m.claim() else { return }
-        m.done(job.id, TileNews { most: 10.0, inside: 0, edge: .None })
+        m.done(job.id, TileNews { late: 0, inside: 0, edge: .None })
     }
 }
 
@@ -214,7 +220,7 @@ test "a deep tile is the same drawn from any reference, and the same as a plain 
     let r = Reference.new(re, im, 4000)
     let work = TileWork { level: 12, limit: 4000, deep: true, x: -2.0, y: -2.0, aim_x: 128.0, aim_y: 128.0 }
     let news = draw_tile(work, mut r, mut a.view_of_mut())
-    assert news.edge is .Some(_) && news.most > 30.0
+    assert news.edge is .Some(_)
     let none = Reference.none()
     let size = std.f64.exp2(-12.0)
     let plain = TileWork { deep: false, x: fixed_to_f64(re) - 4.0 - 2.0 * size, y: fixed_to_f64(im) - 4.0 - 2.0 * size, ..work }

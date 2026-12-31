@@ -22,11 +22,9 @@ priv const STAND_IN: u64 = 3
 priv const ARRIVAL: f64 = 0.3
 /// Seconds without a hand before the view counts as still.
 priv const STILL: f64 = 0.16
+/// The most that hard tiles may raise the steps allowed.
+priv const MOST_EFFORT: u64 = 16
 priv const GLIDE_DECAY: f64 = 4.5
-/// The set lies inside the circle of radius 2; a larger one makes the shading smooth.
-priv const BAIL: f64 = 1000.0
-/// Where a lane that has nothing left to do waits.
-priv const AWAY: f64 = 1e9
 
 /// The whole set. Everywhere here coordinates have 4 added, which keeps them positive.
 priv const WHOLE_RE: f64 = 3.35
@@ -68,6 +66,8 @@ priv struct Tile {
     shown: bool
     redo: bool
     born: f64
+    /// The effort it was asked for with.
+    effort: u64
     /// The last arrangement that wanted it.
     used: u64
 }
@@ -264,7 +264,8 @@ priv fn Mandelbrot.want(mut m: Mandelbrot, level: u64, c: Cell, rank: f64) -> Op
         m.tiles[i].used = m.round
         if m.tiles[i].asked || !m.tiles[i].redo { return if m.tiles[i].shown { .Some(i) } else { .None } }
     }
-    m.wants.push(Want { level, re: c.re.clone(), im: c.im.clone(), rank })
+    // Drawing one again can wait for those not drawn at all.
+    m.wants.push(Want { level, re: c.re.clone(), im: c.im.clone(), rank: if found is .Some(_) { rank + 1000.0 } else { rank } })
     match found { .Some(i) => if m.tiles[i].shown { .Some(i) } else { .None }, .None => .None }
 }
 
@@ -377,7 +378,7 @@ pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
         let spot = m.find(w.level, w.re, w.im)
         if spot is .Some(i) { if m.tiles[i].asked || !m.tiles[i].redo { continue } }
         if spot.is_none() {
-            let fresh = Tile { id: m.tiles.len().to_u32(), level: w.level, re: w.re.clone(), im: w.im.clone(), asked: false, shown: false, redo: false, born: 0.0, used: m.round }
+            let fresh = Tile { id: m.tiles.len().to_u32(), level: w.level, re: w.re.clone(), im: w.im.clone(), asked: false, shown: false, redo: false, born: 0.0, effort: 1, used: m.round }
             if m.tiles.len() < m.room {
                 m.tiles.push(move fresh)
                 spot = .Some(m.tiles.len() - 1)
@@ -398,6 +399,7 @@ pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
         let .Some(i) = spot else { return .None }
         m.tiles[i].asked = true
         m.tiles[i].redo = false
+        m.tiles[i].effort = m.effort
         let deep = w.level > PLAIN
         if deep { m.refer(w.level) }
         let e = w.level
@@ -426,9 +428,9 @@ pub fn Mandelbrot.done(mut m: Mandelbrot, id: u32, news: TileNews) {
         if !m.tiles[i].shown { m.tiles[i].born = m.time }
         m.tiles[i].shown = true
         let level = m.tiles[i].level
-        if news.inside > 0 && news.most > 0.6 * m.limit(level).to_f64() && m.effort < 64 {
-            // Points were still escaping when time ran out: some of the rest would have too.
-            m.effort *= 2
+        if news.inside > 0 && news.late > TILE_WIDE * TILE_WIDE / 150 && m.tiles[i].effort < MOST_EFFORT {
+            // Many points were still escaping when time ran out: some of the rest would have too.
+            m.effort = std.num.max(m.effort, m.tiles[i].effort * 2)
             m.tiles[i].redo = true
         }
         if m.loose && level > m.aim_level && news.edge is .Some(p) {
@@ -570,69 +572,6 @@ pub fn Mandelbrot.step(mut m: Mandelbrot, dt: f64, input: Input) {
     if m.changed { m.arrange() }
 }
 
-/// Follows two points of the plane until both escape or `limit` steps pass. `unit` is the size
-/// of a pixel. Also returns the steps taken.
-pub fn mandelbrot_pair(cr: [f64; 2], ci: [f64; 2], limit: u64, unit: f64) -> ([Escape; 2], u64) {
-    // The main cardioid and the disk beside it hold most of the interior; name them outright.
-    let start: [f64; 2] = [0.0, 0.0]
-    for i in 0..2u64 {
-        let (r, s) = (cr[i], ci[i] * ci[i])
-        let q = (r - 0.25) * (r - 0.25) + s
-        if q * (q + r - 0.25) <= 0.25 * s || (r + 1.0) * (r + 1.0) + s <= 0.0625 { start[i] = AWAY }
-    }
-    let inside: u32 = (if start[0] > 0.0 { 1u32 } else { 0u32 }) | (if start[1] > 0.0 { 2u32 } else { 0u32 })
-    let c_re = std.simd.f64x2.from_array(cr)
-    let c_im = std.simd.f64x2.from_array(ci)
-    let zero = std.simd.f64x2.splat(0.0)
-    let one = std.simd.f64x2.splat(1.0)
-    let two = std.simd.f64x2.splat(2.0)
-    let bail = std.simd.f64x2.splat(BAIL)
-    let away = std.simd.f64x2.splat(AWAY)
-    let same = std.simd.f64x2.splat(unit * 1e-3)
-    let x = std.simd.f64x2.from_array(start)
-    let y = zero
-    let dx = zero
-    let dy = zero
-    let n = zero
-    let (held_x, held_y) = (x, y)
-    let steps: u64 = 0
-    while steps < limit {
-        if steps % 32 == 0 && steps > 0 {
-            // A point that comes back to where it was will circle forever.
-            let still = (x - held_x).abs() + (y - held_y).abs() <= same
-            let caught = still.bitmask() & (x * x + y * y < bail).bitmask()
-            if caught != 0u32 {
-                inside = inside | caught
-                x = std.simd.f64x2.select(still, away, x)
-            }
-            if steps & (steps - 1) == 0 {
-                held_x = x
-                held_y = y
-            }
-        }
-        let xx = x * x
-        let yy = y * y
-        let live = xx + yy < bail
-        if live.bitmask() == 0u32 { break }
-        let next_dx = two * (x * dx - y * dy) + one
-        let next_dy = two * (x * dy + y * dx)
-        let next_y = two * x * y + c_im
-        x = std.simd.f64x2.select(live, xx - yy + c_re, x)
-        y = std.simd.f64x2.select(live, next_y, y)
-        dx = std.simd.f64x2.select(live, next_dx, dx)
-        dy = std.simd.f64x2.select(live, next_dy, dy)
-        n = n + std.simd.f64x2.select(live, one, zero)
-        steps += 1
-    }
-    let ends: [Escape; 2] = [Escape { out: false, count: 0.0, light: 0.0, away: 0.0 }, Escape { out: false, count: 0.0, light: 0.0, away: 0.0 }]
-    for i in 0..2u64 {
-        let (zx, zy, wx, wy) = (x.lane(i), y.lane(i), dx.lane(i), dy.lane(i))
-        if (inside >> i.to_u32()) & 1u32 == 1u32 || zx * zx + zy * zy < BAIL { continue }
-        ends[i] = escaped(n.lane(i), Cx { re: zx, im: zy }, Cx { re: wx * unit, im: wy * unit })
-    }
-    (ends, steps * 2)
-}
-
 /// The colors of four points.
 @inline
 pub fn mandelbrot_shade(palette: Palette, ends: [Escape; 4]) -> Rgb4 {
@@ -646,7 +585,7 @@ pub fn mandelbrot_shade(palette: Palette, ends: [Escape; 4]) -> Rgb4 {
         let near = std.f64.max(0.0, 1.0 - e.away / 1.4)
         us[i] = std.f64.fract(std.f64.sqrt(e.count) * 0.0816).to_f32()
         lights[i] = (e.light + (1.0 - e.light) * near).to_f32()
-        threads[i] = (0.85 * near).to_f32()
+        threads[i] = (0.92 * near).to_f32()
     }
     palette.at4(std.simd.f32x4.from_array(us)).shine(std.simd.f32x4.from_array(lights), std.simd.f32x4.from_array(threads))
 }
