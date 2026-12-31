@@ -472,13 +472,30 @@ priv fn Reference.cycle(r: Reference, p: Place, start: Cx, period: u64) -> Answe
     Answer { spent: 12 * period }
 }
 
+/// The same cycle by its true length, when `cycle` goes round it several times. Only then does its
+/// pull say how far the rim is.
+priv fn Reference.shortest(r: Reference, p: Place, cycle: Cycle) -> Answer {
+    let spent: u64 = 0
+    for period in [q for q in 1..=cycle.period / 2 if cycle.period % q == 0] {
+        spent += period
+        if r.walk(p, cycle.z, period).z.sub(cycle.z).abs() > 1e-5 { continue }
+        let answer = r.cycle(p, cycle.z, period)
+        spent += answer.spent
+        if answer.cycle.is_some() { return Answer { spent, ..answer } }
+    }
+    Answer { cycle: .Some(cycle), spent }
+}
+
 /// The first of `periods` that is the length of a cycle the point falls into.
 priv fn Reference.first_cycle(r: Reference, p: Place, periods: [u64]) -> Answer {
     let spent: u64 = 0
     for period in periods {
         let answer = r.cycle(p, r.walk(p, Cx {}, period).z, period)
         spent += period + answer.spent
-        if answer.cycle.is_some() { return Answer { spent, ..answer } }
+        if answer.cycle is .Some(cycle) {
+            let shortest = r.shortest(p, cycle)
+            return Answer { cycle: shortest.cycle, spent: spent + shortest.spent }
+        }
     }
     Answer { spent }
 }
