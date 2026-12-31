@@ -186,6 +186,28 @@ test "a hand on the Mandelbrot set moves it exactly, and there is no bottom" {
     assert !m.unsettled() && covered(m)
 }
 
+test "scrolling in beside the set's edge does not lose it" {
+    let m = Mandelbrot.new(160.0, 120.0, 1.0)
+    let d = DIVES[2]
+    let re: Vec<u32> = [d.re[i] for i in 0..10u64]
+    let im: Vec<u32> = [d.im[i] for i in 0..10u64]
+    for turn in 0..300u64 {
+        if turn > 0 { m.step(DT, Input { x: 0.1, y: 0.2, present: true, wheel: 0.5 }) }
+        // As if one point were all the edge there is.
+        for _ in 0..400 {
+            let .Some(job) = m.claim() else { break }
+            let i = job.id.to_u64()
+            let e = m.tiles[i].level
+            let (x, y) = (fixed_gap(re, m.tiles[i].re, e), fixed_gap(im, m.tiles[i].im, e))
+            let inside = x >= 0.0 && x < 4.0 && y >= 0.0 && y < 4.0
+            m.done(job.id, TileNews { late: 0, unsure: 0, edge: if inside { .Some(Cx { re: x * 64.0, im: 256.0 - y * 64.0 }) } else { .None } })
+        }
+    }
+    assert m.zoom > 140.0
+    let at = m.place(re, im)
+    assert std.f64.abs(at.re) < 2.0 * m.half_w && std.f64.abs(at.im) < 2.0 * m.half_h
+}
+
 test "long numbers add, multiply and measure" {
     let a = fixed_shift([3u32, 7u32], 0.5, 0, 6)
     assert near(fixed_to_f64(a), 3.5 + 7.0 / LIMB, 1e-15)

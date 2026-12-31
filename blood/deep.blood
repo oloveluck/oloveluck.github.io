@@ -454,8 +454,8 @@ pub const TILE_WIDE: u64 = 260
 @derive(Copy)
 pub struct TileWork { pub level: u64, pub limit: u64, pub deep: bool, pub x: f64, pub y: f64, pub aim_x: f64, pub aim_y: f64 }
 
-/// What drawing it taught: how many pixels escaped only near the end of the time allowed, how many it ran out of time on, and the pixel on the
-/// edge of the set nearest the aim, if there is one.
+/// What drawing it taught: how many pixels escaped only near the end of the time allowed, how
+/// many it ran out of time on, and the pixel on the edge of the set nearest the aim, if any.
 @derive(Copy)
 pub struct TileNews { pub late: u64, pub unsure: u64, pub edge: Option<Cx> }
 
