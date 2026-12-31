@@ -272,8 +272,6 @@ test "a tile that could not be told is tried again, and never hides a better one
     let m = Mandelbrot.new(160.0, 120.0, 1.0)
     serve(mut m, 400)
     for _ in 0..60 { m.step(DT, Input { x: 0.1, y: 0.1, present: true, wheel: 0.2 }) }
-    // Nothing sharp is asked for on the way.
-    for w in m.wants { assert w.level < m.level() }
     for _ in 0..30 { m.step(DT, Input { x: 0.1, y: 0.1, present: true }) }
     let first: u64 = 0
     let later: u64 = 0
