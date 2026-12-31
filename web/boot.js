@@ -63,7 +63,7 @@ let scratch, mask
 const APRON = 2 // extra pixels around a tile's 256, to hide the seams
 
 // Draws a tile as visible as `corners` say, evened out in between.
-const drawTile = (ctx, picture, [left, top, size], corners, alpha) => {
+const lay = (ctx, picture, [left, top, size], corners, alpha) => {
   const most = Math.max(...corners)
   if (most === 0) return
   ctx.globalAlpha = alpha
@@ -344,8 +344,8 @@ function connect(blood, module, text) {
       const turned = arrival(now, tile.turned)
       if (turned < 1 || arrival(now, tile.born) < 1) slot.fading = true
       const box = [width / 2 + list[i + 2] * short, height / 2 + list[i + 3] * short, list[i + 1] * short]
-      if (turned < 1 && tile.old) drawTile(ctx, tile.old, box, corners, list[i + 4])
-      drawTile(ctx, tile.picture, box, corners, list[i + 4] * (tile.old ? turned : 1))
+      if (turned < 1 && tile.old) lay(ctx, tile.old, box, corners, list[i + 4])
+      lay(ctx, tile.picture, box, corners, list[i + 4] * (tile.old ? turned : 1))
       if (turned === 1 && tile.old) {
         tile.old.close()
         tile.old = null
