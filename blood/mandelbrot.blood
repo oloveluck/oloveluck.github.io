@@ -502,7 +502,8 @@ pub fn Mandelbrot.done(mut m: Mandelbrot, id: u32, news: TileNews) {
         if m.tiles[i].id != id || !m.tiles[i].asked { continue }
         m.tiles[i].asked = false
         if !m.tiles[i].shown { m.tiles[i].born = m.time }
-        m.tiles[i].poor = news.unsure > TILE_WIDE * TILE_WIDE / 2
+        // What a try leaves open is drawn as edge, and nearly all of it turns out to be.
+        m.tiles[i].poor = news.unsure > TILE_WIDE * TILE_WIDE * 3 / 4
         m.tiles[i].shown = m.tiles[i].shown || !m.tiles[i].poor
         m.tiles[i].slow = news.slow
         m.tiles[i].edge = if news.edge is .Some(p) { .Some(Cx { re: p.re / 64.0, im: 4.0 - p.im / 64.0 }) } else { .None }

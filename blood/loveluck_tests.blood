@@ -220,6 +220,17 @@ test "a tile where everything takes thousands of steps is still told" {
     assert black < TILE_WIDE * TILE_WIDE / 2
 }
 
+test "rounding is never taken for a part of the set" {
+    // Around the tip of a filament, where Newton's method stalls on cycles that are not there.
+    let work = TileWork { level: 29, limit: 158000, deep: false, x: -1.3245258648971827, y: 0.059164348314240556, aim_x: 128.0, aim_y: 128.0 }
+    let pixels: Vec<u8> = Vec.filled<u8>(TILE_WIDE * TILE_WIDE * 4, 0u8)
+    let none = Reference.none()
+    let _ = draw_tile(work, mut none, mut pixels.view_of_mut())
+    let black: u64 = 0
+    for at in 0..TILE_WIDE * TILE_WIDE { if pixels[at * 4 + 2] < 12u8 { black += 1 } }
+    assert black < TILE_WIDE * TILE_WIDE / 10
+}
+
 test "a part of the set that takes thousands of steps to come round is filled up to its rim" {
     // On the main body, 401/2000 and 1001/4000 of the way round.
     for (p, q) in [(401.0f64, 2000.0f64), (1001.0f64, 4000.0f64)] {

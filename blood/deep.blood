@@ -469,7 +469,7 @@ priv fn lows(path: [Cx]) -> Vec<u64> {
 /// A cycle that everything around it falls into: a point on it, its length, and what a nudge
 /// shrinks by each time round.
 @derive(Copy)
-priv struct Cycle { z: Cx, period: u64, pull: Cx }
+priv struct Cycle { z: Cx, period: u64, pull: Cx, slack: f64 }
 
 /// The answer to a question, if there is one, and the steps it took to find out.
 @derive(Copy)
@@ -492,7 +492,7 @@ priv fn Reference.returning(r: Reference, p: Place, start: Cx, period: u64) -> A
         // On small copies of the set rounding is all that is left of a step long before that.
         let settled = step.abs() <= 1e-9 * z.abs() + 1e-300 || step.abs() <= 1e-4 * z.abs() && step.abs() > before / 2.0
         if settled {
-            return Answer { cycle: .Some(Cycle { z, period, pull: end.grown }), spent }
+            return Answer { cycle: .Some(Cycle { z, period, pull: end.grown, slack: step.abs() }), spent }
         }
         // Far off it would be another cycle's, and going nowhere it is none's.
         if z.abs() > 3.0 || round > 5 && step.abs() > before / 2.0 { return Answer { spent } }
@@ -553,7 +553,7 @@ priv fn Nudge.past(n: Nudge, z: Cx) -> Nudge {
 
 /// How a cycle and its pull change as the point itself moves.
 @derive(Copy)
-priv struct Drift { z: Cx, pull: Cx }
+priv struct Drift { z: Cx, pull: Cx, bend: f64 }
 
 priv fn Reference.drift(r: Reference, p: Place, cycle: Cycle) -> Drift {
     let at = Walker { z: cycle.z, w: cycle.z }
@@ -564,7 +564,13 @@ priv fn Reference.drift(r: Reference, p: Place, cycle: Cycle) -> Drift {
         at = next
     }
     let z = nudge.c.over(Cx { re: 1.0 }.sub(nudge.a))
-    Drift { z, pull: nudge.ac.add(nudge.aa.mul(z)) }
+    Drift { z, pull: nudge.ac.add(nudge.aa.mul(z)), bend: nudge.aa.abs() }
+}
+
+/// Whether a cycle is surely there. Newton's last step, times how fast the pull changes along it, must
+/// be small beside the slope it divided by (Kantorovich's theorem). Rounding alone never passes this.
+priv fn proven(cycle: Cycle, drift: Drift) -> bool {
+    cycle.slack * drift.bend < 0.01 * std.f64.min(1.0, cycle.pull.sub(Cx { re: 1.0 }).abs())
 }
 
 /// How many pixels around a point that falls into `cycle` are sure to do so too. The pull maps their
@@ -594,6 +600,7 @@ priv fn Reference.follow_pull(r: Reference, from: Cx, start: Arrival, goal: Cx, 
         let .Some(next) = answer.cycle else { return (.None, spent) }
         cycle = next
         drift = r.drift(p, cycle)
+        if !proven(cycle, drift) { return (.None, spent) }
     }
     (.None, spent)
 }
@@ -751,6 +758,10 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
         let cycle = shortest.cycle ?? any
         let drift = r.drift(p, cycle)
         spent += cycle.period
+        if !proven(cycle, drift) {
+            open[at] = false
+            continue
+        }
         sure[at] = true
         // All but the smallest parts are best filled all at once. Its size in pixels is about one over this.
         let change = drift.pull.abs() * unit
