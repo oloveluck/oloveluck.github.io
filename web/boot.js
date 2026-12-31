@@ -4,22 +4,21 @@
 // of the lab's fractals under its canvas. Workers draw those pixels, each with its own copy of the
 // module (painter.js).
 
-import { fill } from '/painter.js'
+import { drawTile, fill } from '/painter.js'
 
 const old = location.hash.match(/^#\/(opinions|lab)(?:\/([\w-]+))?/) // the first site's addresses
 if (old) location.replace(`/${old[1]}/${old[2] ? `${old[2]}/` : ''}`)
 
-const MOST_LAYERS = 8
+const MOST_LAYERS = 512
 const PORTAL_BYTES = 64
 const PATH_BYTES = 2048
-const JOB_WORDS = 13
-const MANDELBROT = 5 // the kind of job whose pictures are kept
+const JOB_WORDS = 10
+const TILE_WORDS = 4096 // room for the digits of a very deep tile
 const MOVING_MS = 13 // aim for a moving picture to take this long
-const DRAFT_MS = 45
+const ARRIVAL_MS = 220 // for a tile to fade in
 const REST_MS = 120 // a picture that has not changed for this long gets finished properly
 const MOST_PIXELS = 4.2e6
-const MOST_KEPT_PIXELS = 2.8e6 // for a piece that keeps several pictures
-const LEAST_SHOWN_PIXELS = 1e6 // and what they are laid out on, where that is slow
+const LEAST_SHOWN_PIXELS = 1e6 // what tiles are laid out on, where that is slow
 const surface = document.getElementById('surface')
 const page = document.body.dataset.page
 const source = document.querySelector('link[type="text/markdown"]')?.getAttribute('href')
@@ -38,20 +37,35 @@ function characterWidth() {
   return ink.measureText('0').width / 100
 }
 
-// Runs pictures over every processor, a band of rows at a time, the most urgent picture first.
+// Runs pictures over every processor, a band of rows at a time, the most urgent picture first. Hands
+// with nothing else to do draw tiles, asking for each only when they are free to start on it.
 function painters(module) {
   const idle = []
   const runs = []
+  const sources = []
   let hands = 0
+  let tiling = 0
 
   const next = () => {
     while (idle.length) {
       const run = runs.find((run) => run.at < run.height)
-      if (!run) return
+      if (!run) break
       const rows = Math.min(run.rows, run.height - run.at)
       idle.pop()({ run, first: run.at, rows })
       run.at += rows
     }
+    // One hand stays free, so a picture that follows the pointer never waits for tiles.
+    while (idle.length && tiling < Math.max(1, hands - 1)) {
+      let words, source
+      for (source of sources) if ((words = source.claim())) break
+      if (!words) return
+      tiling++
+      idle.pop()({ words, source })
+    }
+  }
+  const tiled = ({ source }, data) => {
+    if (sources.includes(source)) source.finish(data)
+    else data.picture?.close()
   }
   const finish = (run, first, pixels, ms) => {
     if (run.dead) return
@@ -68,13 +82,20 @@ function painters(module) {
     let task = null
     const take = (given) => {
       task = given
+      if (task.words) return worker.postMessage({ words: task.words })
       const { job, width, height, samples } = task.run
       worker.postMessage({ job, width, height, samples, first: task.first, rows: task.rows })
     }
     worker.onmessage = ({ data }) => {
-      const { run, first } = task
+      const was = task
+      const { run, first } = was
       task = null
       idle.push(take)
+      if (was.words) {
+        tiling--
+        tiled(was, data)
+        return next()
+      }
       next()
       finish(run, first, data.pixels, data.ms)
     }
@@ -95,8 +116,16 @@ function painters(module) {
   // Without workers the page draws for itself, between other things.
   const alone = () => {
     const { exports: blood } = new WebAssembly.Instance(module)
-    const take = ({ run, first, rows }) =>
-      setTimeout(() => {
+    const take = (task) =>
+      setTimeout(async () => {
+        const { run, first, rows } = task
+        if (task.words) {
+          const data = await drawTile(blood, task.words)
+          idle.push(take)
+          tiling--
+          tiled(task, data)
+          return next()
+        }
         const began = performance.now()
         const pixels = fill(blood, { ...run, first, rows })
         const ms = performance.now() - began
@@ -114,6 +143,15 @@ function painters(module) {
   }
 
   return {
+    next,
+    // `source.claim` gives the numbers of a tile to draw, if any; `source.finish` gets it back.
+    supply(source) {
+      sources.push(source)
+    },
+    cease(source) {
+      const at = sources.indexOf(source)
+      if (at >= 0) sources.splice(at, 1)
+    },
     // `canvas` is drawn on as bands arrive. Give a small number for `rank` to go first.
     start(canvas, job, width, height, samples, rank, done) {
       if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
@@ -202,66 +240,75 @@ function connect(blood, module, text) {
     run.best = best
   }
 
-  // Lays out the pictures of a piece that keeps several.
+  // Lays out the tiles of a piece made of them.
   const compose = (handle, id, slot) => {
-    const count = blood.site_layers(handle, id, layers, 5 * MOST_LAYERS) >>> 0
-    if (!count) return
-    const { canvas, ctx } = slot
     const now = performance.now()
     const gap = now - slot.composed
     slot.composed = now
     if (gap > 4 && gap < 100) slot.gap += (gap - slot.gap) * 0.05
-    if (slot.gap > 22 && slot.wide > LEAST_SHOWN_PIXELS) {
+    if (slot.gap > 24 && slot.wide > LEAST_SHOWN_PIXELS) {
       slot.wide = Math.max(LEAST_SHOWN_PIXELS, slot.wide / 1.7)
       slot.gap = 16
     }
+    const { canvas, ctx } = slot
     const [width, height] = fullSize(slot, slot.wide)
-    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
-    const short = Math.min(width, height)
+    const resized = canvas.width !== width || canvas.height !== height
+    if (resized) Object.assign(canvas, { width, height })
+    const count = blood.site_layers(handle, id, layers, 5 * MOST_LAYERS) >>> 0
     const list = new Float32Array(blood.memory.buffer, layers, 5 * count)
-    const drawn = list.join()
-    if (slot.drawn === drawn && !slot.renewed) return
-    slot.drawn = drawn
+    const same = !resized && !slot.renewed && !slot.fading && slot.list?.length === list.length && slot.list.every((v, i) => v === list[i])
+    if (same) return
+    slot.list = list.slice()
     slot.renewed = false
-    ctx.imageSmoothingQuality = 'medium'
+    slot.fading = false
+    const short = Math.min(width, height)
     ctx.globalAlpha = 1
-    if (list[1] < 1) ctx.clearRect(0, 0, width, height)
-    for (let i = 0; i < count; i++) {
-      const [key, scale, dx, dy, alpha] = list.subarray(5 * i, 5 * i + 5)
-      if (!slot.pictures[key]) continue
-      ctx.globalAlpha = alpha
-      ctx.drawImage(slot.pictures[key], width / 2 + dx * short - (width * scale) / 2, height / 2 + dy * short - (height * scale) / 2, width * scale, height * scale)
+    ctx.clearRect(0, 0, width, height)
+    for (let i = 0; i < 5 * count; i += 5) {
+      const tile = slot.pictures[list[i]]
+      if (!tile) continue
+      const age = Math.min(1, (now - tile.born) / ARRIVAL_MS)
+      if (age < 1) slot.fading = true
+      const size = list[i + 1] * short
+      const apron = size / 128 // two of a tile's 256 pixels, drawn past each edge to hide the seams
+      ctx.globalAlpha = age * list[i + 4]
+      ctx.drawImage(tile.picture, width / 2 + list[i + 2] * short - apron, height / 2 + list[i + 3] * short - apron, size + 2 * apron, size + 2 * apron)
     }
     ctx.globalAlpha = 1
+    // Tiles go on fading in after everything else has come to rest.
+    if (slot.fading) {
+      slot.again ??= requestAnimationFrame(() => {
+        slot.again = null
+        if (slots.get(id) === slot) compose(handle, id, slot)
+      })
+    }
   }
 
-  // Makes the pictures such a piece asks for, one at a time.
-  const develop = (handle, id, slot, asked) => {
-    const serial = asked ? slot.job[2] : 0
-    if (slot.run && slot.run.serial !== serial) {
-      pool.stop(slot.run)
-      slot.run = null
+  const supply = (handle, id, slot) => {
+    slot.source = {
+      claim() {
+        const n = blood.site_claim(handle, id, order, TILE_WORDS) >>> 0
+        return n ? new Float64Array(blood.memory.buffer, order, n).slice() : null
+      },
+      finish({ key, picture, news }) {
+        slot.pictures[key]?.picture.close()
+        slot.pictures[key] = { picture, born: performance.now() }
+        slot.renewed = true
+        blood.site_drawn(handle, id, key, ...news)
+        slot.again ??= requestAnimationFrame(() => {
+          slot.again = null
+          if (slots.get(id) === slot) compose(handle, id, slot)
+        })
+      },
     }
-    if (!asked || slot.run || slot.finished === serial) return
-    const draft = slot.job[3] === 1
-    const [width, height] = draft ? dimensions(slot, Math.min(Math.log2(slot.room / (slot.w * slot.h * devicePixelRatio ** 2)), 0, Math.log2(Math.max(1.5e5, DRAFT_MS / slot.each) / (slot.w * slot.h * devicePixelRatio ** 2)))) : fullSize(slot, slot.room)
-    const picture = document.createElement('canvas')
-    const run = pool.start(picture, slot.job, width, height, draft ? 1 : 2, 1, (ms) => {
-      clock(slot, run, ms)
-      slot.run = null
-      slot.finished = serial
-      slot.pictures[run.job[1]] = picture
-      slot.renewed = true
-      blood.site_done(handle, id, serial)
-      compose(handle, id, slot)
-    })
-    run.serial = serial
-    slot.run = run
+    pool.supply(slot.source)
   }
 
   const drop = (slot) => {
-    pool.stop(slot.run)
+    pool?.stop(slot.run)
     clearTimeout(slot.later)
+    pool?.cease(slot.source)
+    for (const tile of slot.pictures) tile?.picture.close()
     slot.canvas.remove()
     if (slot.at) blood.blood_free(slot.at, slot.bytes)
   }
@@ -286,7 +333,7 @@ function connect(blood, module, text) {
     }
     if (!slot) {
       const canvas = document.createElement('canvas')
-      slot = { canvas, ctx: canvas.getContext('2d'), w, h, grid, dpr: devicePixelRatio, pictures: [], each: 2e-5, room: MOST_KEPT_PIXELS, wide: MOST_KEPT_PIXELS, gap: 16 }
+      slot = { canvas, ctx: canvas.getContext('2d'), w, h, grid, dpr: devicePixelRatio, pictures: [], each: 2e-5, wide: MOST_PIXELS, gap: 16 }
       if (!painted) {
         Object.assign(canvas, { width: Number(grid >> 32n), height: Number(grid & 0xffffffffn) })
         slot.bytes = canvas.width * canvas.height * 4
@@ -304,17 +351,18 @@ function connect(blood, module, text) {
       if (n) slot.ctx.putImageData(new ImageData(new Uint8ClampedArray(blood.memory.buffer, slot.at, n), slot.canvas.width), 0, 0)
       return
     }
-    if (asked) {
-      const job = new Float64Array(blood.memory.buffer, order, JOB_WORDS).slice()
-      if (!slot.job || job.some((v, i) => v !== slot.job[i])) {
-        slot.job = job
-        slot.changed = performance.now()
-      }
+    if (asked === 2) {
+      if (!slot.source) supply(handle, id, slot)
+      pool.next()
+      return compose(handle, id, slot)
     }
-    if (slot.job?.[0] === MANDELBROT) {
-      develop(handle, id, slot, asked > 0)
-      compose(handle, id, slot)
-    } else follow(slot)
+    if (!asked) return
+    const job = new Float64Array(blood.memory.buffer, order, JOB_WORDS).slice()
+    if (!slot.job || job.some((v, i) => v !== slot.job[i])) {
+      slot.job = job
+      slot.changed = performance.now()
+    }
+    follow(slot)
   }
 
   // Scrolling and pinching zoom, which the host has no event for.
@@ -360,7 +408,7 @@ function connect(blood, module, text) {
     path = blood.blood_alloc(PATH_BYTES, 16) >>> 0
     portals = blood.blood_alloc(PORTAL_BYTES * 16, 16) >>> 0
     layers = blood.blood_alloc(20 * MOST_LAYERS, 16) >>> 0
-    order = blood.blood_alloc(8 * JOB_WORDS, 16) >>> 0
+    order = blood.blood_alloc(8 * TILE_WORDS, 16) >>> 0
     if (page.startsWith('lab')) {
       pool = painters(module)
       listen(handle)

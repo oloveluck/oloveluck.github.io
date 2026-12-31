@@ -107,7 +107,15 @@ pub fn Stage.follow(mut s: Stage, c: loveluck.Cx) { s.piece = (move s.piece).fol
 
 pub fn Stage.job(s: Stage) -> Option<loveluck.Job> { s.piece.job() }
 
-pub fn Stage.done(mut s: Stage, serial: u64) { s.piece = (move s.piece).done(serial) }
+pub fn Stage.tiled(s: Stage) -> bool { s.piece.tiled() }
+
+pub fn Stage.claim(mut s: Stage) -> Option<loveluck.TileJob> {
+    let (piece, job) = (move s.piece).claim()
+    s.piece = move piece
+    move job
+}
+
+pub fn Stage.done(mut s: Stage, id: u32, news: loveluck.TileNews) { s.piece = (move s.piece).done(id, news) }
 
 pub fn Stage.unsettled(s: Stage) -> bool { s.piece.unsettled() }
 

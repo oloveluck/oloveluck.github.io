@@ -1,0 +1,387 @@
+/// The Mandelbrot set at any depth. One orbit is followed with every digit it needs, and each
+/// pixel only by its small difference from that one, which ordinary numbers hold. Where the
+/// difference is tiny a run of steps is a multiplication, so runs are prepared in advance and
+/// taken in one leap. Differences too small even for an `f64` carry a power of two of their own.
+namespace loveluck
+
+priv const FAR: f64 = 1000.0
+/// Relative error a leap may make.
+priv const SLACK: f64 = 6e-8
+/// Beyond this difference (squared), a pixel goes on alone with ordinary numbers.
+priv const ALONE: f64 = 1e-15
+/// Steps it may take that way before it is looked at more carefully.
+priv const PATIENCE: u64 = 2500
+priv const HUGE: f64 = 1e90
+
+/// What to do to a difference `w` and an offset `d` to skip some steps: `a w + b d`, as long as
+/// `w` is under the square root of `reach`.
+@derive(Copy)
+priv struct Leap { a: Cx, b: Cx, reach: f64 }
+
+pub struct Reference {
+    c: Cx
+    orbit: Vec<Cx>
+    leaps: Vec<Leap>
+    /// Where the leaps of each length begin, and the end.
+    rows: Vec<u64>
+    /// The leaps hold for offsets under two to this power.
+    span: f64
+}
+
+/// Follows `(re, im)`, which are 4 more than the point's coordinates.
+pub fn Reference.new(re: [u32], im: [u32], limit: u64) -> Reference {
+    let n = re.len()
+    let four: [u32; 1] = [4u32]
+    let c = Cx { re: fixed_to_f64(re) - 4.0, im: fixed_to_f64(im) - 4.0 }
+    let (cr_low, ci_low) = (fixed_less(re, four), fixed_less(im, four))
+    let cr = if cr_low { fixed_sub(four, re, n) } else { fixed_sub(re, four, n) }
+    let ci = if ci_low { fixed_sub(four, im, n) } else { fixed_sub(im, four, n) }
+    let x: Vec<u32> = Vec.filled<u32>(n, 0u32)
+    let y: Vec<u32> = Vec.filled<u32>(n, 0u32)
+    let (x_low, y_low) = (false, false)
+    let xx: Vec<u32> = Vec.filled<u32>(n, 0u32)
+    let yy: Vec<u32> = Vec.filled<u32>(n, 0u32)
+    let xy: Vec<u32> = Vec.filled<u32>(n, 0u32)
+    let orbit: Vec<Cx> = []
+    for _ in 0..=limit {
+        let (fx, fy) = (fixed_to_f64(x), fixed_to_f64(y))
+        orbit.push(Cx { re: if x_low { -fx } else { fx }, im: if y_low { -fy } else { fy } })
+        if fx * fx + fy * fy > FAR { break }
+        fixed_mul(x, x, n, mut xx)
+        fixed_mul(y, y, n, mut yy)
+        fixed_mul(x, y, n, mut xy)
+        let (d, d_low) = signed_add(xx, false, yy, true, n)
+        let (next, next_low) = signed_add(d, d_low, cr, cr_low, n)
+        let both_low = x_low != y_low
+        let twice = fixed_add(xy, xy, n)
+        let (up, up_low) = signed_add(twice, both_low, ci, ci_low, n)
+        x = move next
+        x_low = next_low
+        y = move up
+        y_low = up_low
+    }
+    Reference { c, orbit: move orbit, leaps: [], rows: [], span: 1e9 }
+}
+
+/// No reference at all, for tiles that need none.
+pub fn Reference.none() -> Reference { Reference { c: Cx {}, orbit: [], leaps: [], rows: [], span: 1e9 } }
+
+priv fn signed_add(a: [u32], a_low: bool, b: [u32], b_low: bool, n: u64) -> (Vec<u32>, bool) {
+    if a_low == b_low { return (fixed_add(a, b, n), a_low) }
+    if fixed_less(a, b) { (fixed_sub(b, a, n), b_low) } else { (fixed_sub(a, b, n), a_low) }
+}
+
+/// Prepares the leaps for offsets up to `2^span`.
+pub fn Reference.prepare(mut r: Reference, span: f64) {
+    let snug = std.f64.ceil(span / 4.0) * 4.0
+    if r.span == snug { return }
+    r.span = snug
+    r.leaps.clear()
+    r.rows.clear()
+    let n = r.orbit.len()
+    if n < 3 { return }
+    r.rows.push(0)
+    for i in 1..n - 1 {
+        let a = r.orbit[i].scale(2.0)
+        let reach = a.abs() * SLACK
+        r.leaps.push(Leap { a, b: Cx { re: 1.0 }, reach: reach * reach })
+    }
+    let from: u64 = 0
+    let size = n - 2
+    r.rows.push(size)
+    while size > 1 {
+        for i in 0..size / 2 {
+            let x = r.leaps[from + 2 * i]
+            let y = r.leaps[from + 2 * i + 1]
+            let a = y.a.mul(x.a)
+            let b = y.a.mul(x.b).add(y.b)
+            let drift = std.f64.exp2(std.f64.log2(std.f64.max(1e-300, x.b.abs())) + snug)
+            let reach = std.f64.min(
+                std.f64.sqrt(x.reach),
+                std.f64.max(0.0, std.f64.sqrt(y.reach) - drift) / std.f64.max(1e-300, x.a.abs()),
+            )
+            let sane = a.abs() < HUGE && b.abs() < HUGE
+            r.leaps.push(Leap { a, b, reach: if sane { reach * reach } else { 0.0 } })
+        }
+        from += size
+        size = size / 2
+        r.rows.push(from + size)
+    }
+}
+
+/// Where a pixel is when it leaves the reference behind.
+@derive(Copy)
+priv struct Loose { at: u64, c: Cx, z: Cx, slope: Cx, unit: f64, n: u64 }
+
+priv enum Fate { Out(Escape), In, Free(Loose) }
+
+/// The smooth step count, light and distance of a point that has escaped to `z`, given how fast
+/// `z` moves per pixel.
+@inline
+pub fn escaped(n: f64, z: Cx, slope: Cx) -> Escape {
+    let m2 = z.re * z.re + z.im * z.im
+    let r = std.f64.sqrt(m2)
+    let grown = std.f64.max(1e-300, slope.abs())
+    Escape {
+        out: true,
+        count: std.f64.max(0.0, smooth_count(n, m2)),
+        // z / z' points straight away from the set.
+        light: relief((z.re * slope.re + z.im * slope.im) / (r * grown), (z.im * slope.re - z.re * slope.im) / (r * grown)),
+        away: r * quick_log2(m2) * 0.693_147_180_559_945_3 / grown,
+    }
+}
+
+priv fn power(e: f64) -> f64 { if e < -1000.0 { 0.0 } else { std.f64.exp2(e) } }
+
+/// Follows the point `d * 2^e` away from the reference. `u * 2^e` is the size of a pixel.
+/// With `whole`, to the very end; without, until ordinary numbers will do.
+priv fn Reference.follow(r: Reference, offset: Cx, pixel: f64, exponent: f64, limit: u64, whole: bool, at: u64) -> Fate {
+    let d = offset
+    let u = pixel
+    let e = exponent
+    let s = power(e)
+    let w = Cx {}
+    let p = Cx {}
+    let m: u64 = 0
+    let n: u64 = 0
+    let last = r.orbit.len() - 1
+    let rows = r.rows.len()
+    // To tell the inside: a point held for comparison, and how much a nudge to it has shrunk.
+    let held = Cx {}
+    let shrunk = Cx { re: 1.0 }
+    let mark: u64 = 16
+    while n < limit {
+        let dz = w.scale(s)
+        let near = dz.re * dz.re + dz.im * dz.im
+        let found = false
+        let leap = Leap { a: Cx {}, b: Cx {}, reach: 0.0 }
+        let length: u64 = 1
+        if m > 0 {
+            let j = m - 1
+            let row: u64 = 0
+            while row + 1 < rows {
+                let k = r.rows[row] + (j >> row)
+                if k >= r.rows[row + 1] { break }
+                let g = r.leaps[k]
+                if near >= g.reach { break }
+                leap = g
+                found = true
+                length = 1 << row
+                if (j >> row) & 1 == 1 { break }
+                row += 1
+            }
+        }
+        if found {
+            w = leap.a.mul(w).add(leap.b.mul(d))
+            p = leap.a.mul(p).add(leap.b.scale(u))
+            shrunk = shrunk.mul(leap.a)
+            m += length
+            n += length
+        } else {
+            let z0 = r.orbit[m]
+            let twice = z0.add(dz).scale(2.0)
+            p = twice.mul(p).add(Cx { re: u })
+            shrunk = shrunk.mul(twice)
+            w = z0.scale(2.0).add(dz).mul(w).add(d)
+            m += 1
+            n += 1
+        }
+        let big = std.f64.max(std.f64.max(std.f64.abs(w.re), std.f64.abs(w.im)), std.f64.max(std.f64.abs(p.re), std.f64.abs(p.im)))
+        while big > 1e90 {
+            let k = 8.077_935_669_463_161e-28
+            w = w.scale(k)
+            p = p.scale(k)
+            d = d.scale(k)
+            u *= k
+            big *= k
+            e += 90.0
+            s = power(e)
+        }
+        let step = w.scale(s)
+        let z = r.orbit[m].add(step)
+        let size = z.re * z.re + z.im * z.im
+        let off = step.re * step.re + step.im * step.im
+        if size > FAR { return .Out(escaped(n.to_f64(), z, p.scale(s))) }
+        if !whole && off > ALONE {
+            return .Free(Loose { at, c: r.c.add(offset.scale(power(exponent))), z, slope: p.scale(s), unit: u * s, n })
+        }
+        if size < off || m >= last {
+            // Nearer to the start of the reference than to where it is now: begin it again.
+            if s == 0.0 { return .In }
+            w = z.scale(1.0 / s)
+            m = 0
+        }
+        let back = z.sub(held)
+        if back.re * back.re + back.im * back.im < 1e-6 * (held.re * held.re + held.im * held.im)
+            && shrunk.re * shrunk.re + shrunk.im * shrunk.im < 0.25 { return .In }
+        if n >= mark {
+            mark = n * 2
+            held = z
+            shrunk = Cx { re: 1.0 }
+        }
+    }
+    .In
+}
+
+/// Finishes pixels that have left the reference, two at a time. Those that take too long are
+/// left as they are and their places added to `late`.
+priv fn finish(work: [Loose], mut ends: Vec<Escape>, mut late: Vec<u64>) {
+    let who: [u64; 2] = [work.len(), work.len()]
+    let ns: [u64; 2] = [0, 0]
+    let next: u64 = 0
+    let zero = std.simd.f64x2.splat(0.0)
+    let bail = std.simd.f64x2.splat(FAR)
+    let (x, y, px, py, cx, cy, u) = (zero, zero, zero, zero, zero, zero, zero)
+    while true {
+        let (ax, ay, apx, apy, acx, acy, au) = (x.to_array(), y.to_array(), px.to_array(), py.to_array(), cx.to_array(), cy.to_array(), u.to_array())
+        let live = false
+        for i in 0..2u64 {
+            if who[i] < work.len() { live = true; continue }
+            if next < work.len() {
+                let l = work[next]
+                who[i] = next
+                next += 1
+                ns[i] = 0
+                ax[i] = l.z.re
+                ay[i] = l.z.im
+                apx[i] = l.slope.re
+                apy[i] = l.slope.im
+                acx[i] = l.c.re
+                acy[i] = l.c.im
+                au[i] = l.unit
+                live = true
+            } else {
+                ax[i] = 0.0
+                ay[i] = 0.0
+                apx[i] = 0.0
+                apy[i] = 0.0
+                acx[i] = 0.0
+                acy[i] = 0.0
+                au[i] = 0.0
+            }
+        }
+        if !live { return }
+        x = std.simd.f64x2.from_array(ax)
+        y = std.simd.f64x2.from_array(ay)
+        px = std.simd.f64x2.from_array(apx)
+        py = std.simd.f64x2.from_array(apy)
+        cx = std.simd.f64x2.from_array(acx)
+        cy = std.simd.f64x2.from_array(acy)
+        u = std.simd.f64x2.from_array(au)
+        let most = PATIENCE
+        for i in 0..2u64 { if who[i] < work.len() { most = std.num.min(most, PATIENCE - ns[i]) } }
+        let took: u64 = 0
+        let gone: u32 = 0u32
+        while took < most {
+            let xx = x * x
+            let yy = y * y
+            gone = (bail < xx + yy).bitmask()
+            if gone != 0u32 { break }
+            let x2 = x + x
+            let y2 = y + y
+            let next_px = x2 * px - y2 * py + u
+            py = x2 * py + y2 * px
+            px = next_px
+            y = x2 * y + cy
+            x = xx - yy + cx
+            took += 1
+        }
+        for i in 0..2u64 {
+            if who[i] >= work.len() { continue }
+            ns[i] += took
+            let l = work[who[i]]
+            if (gone >> i.to_u32()) & 1u32 == 1u32 {
+                ends[l.at] = escaped((l.n + ns[i]).to_f64(), Cx { re: x.lane(i), im: y.lane(i) }, Cx { re: px.lane(i), im: py.lane(i) })
+                who[i] = work.len()
+            } else if ns[i] >= PATIENCE {
+                late.push(l.at)
+                who[i] = work.len()
+            }
+        }
+    }
+}
+
+/// Pixels across a tile, and the extra ones around it that hide the seams.
+pub const TILE: u64 = 256
+pub const APRON: u64 = 2
+pub const TILE_WIDE: u64 = 260
+
+/// What there is to know to draw a tile: its level, the most steps to take, and its corner,
+/// which is where it lies in the plane or, for a deep one, how many `2^-level` from the reference.
+@derive(Copy)
+pub struct TileWork { pub level: u64, pub limit: u64, pub deep: bool, pub x: f64, pub y: f64, pub aim_x: f64, pub aim_y: f64 }
+
+/// What drawing it taught: the longest escape, how many pixels never did, and the pixel on the
+/// edge of the set nearest the aim, if there is one.
+@derive(Copy)
+pub struct TileNews { pub most: f64, pub inside: u64, pub edge: Option<Cx> }
+
+/// Draws a tile.
+pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> TileNews {
+    let count = TILE_WIDE * TILE_WIDE
+    let none = TileNews { most: 0.0, inside: 0, edge: .None }
+    if out.len() < count * 4 { return none }
+    let blank = Escape { out: false, count: 0.0, light: 1.0, away: 1e9 }
+    let ends: Vec<Escape> = Vec.filled<Escape>(count, blank)
+    let pixel = 4.0 / TILE.to_f64()
+    let left = work.x + (0.5 - APRON.to_f64()) * pixel
+    let top = work.y + 4.0 - (0.5 - APRON.to_f64()) * pixel
+    if work.deep {
+        if reference.orbit.len() < 2 { return none }
+        let most = std.f64.max(std.f64.abs(work.x), std.f64.abs(work.y)) + 5.0
+        reference.prepare(std.f64.log2(most) + 0.5 - work.level.to_f64())
+        let e = -work.level.to_f64()
+        let loose: Vec<Loose> = []
+        for at in 0..count {
+            let d = Cx { re: left + (at % TILE_WIDE).to_f64() * pixel, im: top - (at / TILE_WIDE).to_f64() * pixel }
+            match reference.follow(d, pixel, e, work.limit, false, at) {
+                .Out(end) => { ends[at] = end }
+                .In => {}
+                .Free(l) => loose.push(l)
+            }
+        }
+        let late: Vec<u64> = []
+        finish(loose, mut ends, mut late)
+        for at in late {
+            let d = Cx { re: left + (at % TILE_WIDE).to_f64() * pixel, im: top - (at / TILE_WIDE).to_f64() * pixel }
+            if reference.follow(d, pixel, e, work.limit, true, at) is .Out(end) { ends[at] = end }
+        }
+    } else {
+        let size = std.f64.exp2(-work.level.to_f64())
+        let unit = pixel * size
+        let x0 = work.x + (0.5 - APRON.to_f64()) * unit
+        let y0 = work.y + 4.0 * size - (0.5 - APRON.to_f64()) * unit
+        for row in 0..TILE_WIDE {
+            let y = y0 - row.to_f64() * unit
+            for pair in 0..TILE_WIDE / 2 {
+                let x = x0 + (2 * pair).to_f64() * unit
+                let (two, _) = mandelbrot_pair([x, x + unit], [y, y], work.limit, unit)
+                ends[row * TILE_WIDE + 2 * pair] = two[0]
+                ends[row * TILE_WIDE + 2 * pair + 1] = two[1]
+            }
+        }
+    }
+    let palette = mandelbrot_palette()
+    let news = none
+    let nearest = 1e18
+    for at in 0..count {
+        let end = ends[at]
+        if !end.out {
+            news.inside += 1
+            continue
+        }
+        news.most = std.f64.max(news.most, end.count)
+        if end.away >= 1.2 { continue }
+        let p = Cx { re: (at % TILE_WIDE).to_f64() - APRON.to_f64() + 0.5, im: (at / TILE_WIDE).to_f64() - APRON.to_f64() + 0.5 }
+        let far = (p.re - work.aim_x) * (p.re - work.aim_x) + (p.im - work.aim_y) * (p.im - work.aim_y)
+        if far < nearest {
+            nearest = far
+            news.edge = .Some(p)
+        }
+    }
+    for quad in 0..count / 4 {
+        let i = quad * 4
+        mandelbrot_shade(palette, [ends[i], ends[i + 1], ends[i + 2], ends[i + 3]]).pack().store(mut out, i * 4)
+    }
+    news
+}

@@ -32,7 +32,7 @@ pub fn Piece.open(name: str, width: f64, height: f64, density: f64) -> Option<Pi
         "julia" => .Some(Piece.Julia(Julia.new())),
         "knot" => .Some(Piece.Knot(Knot.new(w, h))),
         "lorenz" => .Some(Piece.Lorenz(Lorenz.new(w, h))),
-        "mandelbrot" => .Some(Piece.Mandelbrot(Mandelbrot.new(w, h))),
+        "mandelbrot" => .Some(Piece.Mandelbrot(Mandelbrot.new(w, h, density))),
         "mobius" => .Some(Piece.Mobius(Mobius.new())),
         "newton" => .Some(Piece.Newton(Newton.new())),
         _ => .None,
@@ -54,7 +54,6 @@ pub fn Piece.job(p: Piece) -> Option<Job> {
     match p {
         .Gasket(x) => .Some(x.job()),
         .Julia(x) => .Some(x.job()),
-        .Mandelbrot(x) => x.job(),
         .Mobius(x) => .Some(x.job()),
         .Newton(x) => .Some(x.job()),
         _ => .None,
@@ -75,10 +74,21 @@ pub fn Piece.step(move p: Piece, t: f64, dt: f64, input: Input, width: f64, heig
     }
 }
 
-/// Tells the piece that its picture `serial` is finished.
-pub fn Piece.done(move p: Piece, serial: u64) -> Piece {
+/// Whether the piece's picture is made of tiles.
+pub fn Piece.tiled(p: Piece) -> bool { match p { .Mandelbrot(_) => true, _ => false } }
+
+/// The next tile the piece wants drawn, if any.
+pub fn Piece.claim(move p: Piece) -> (Piece, Option<TileJob>) {
     match move p {
-        .Mandelbrot(x) => { x.done(serial); Piece.Mandelbrot(move x) }
+        .Mandelbrot(x) => { let job = x.claim(); (Piece.Mandelbrot(move x), move job) }
+        other => (move other, .None),
+    }
+}
+
+/// Tells the piece that tile `id` is drawn, and what was learned.
+pub fn Piece.done(move p: Piece, id: u32, news: TileNews) -> Piece {
+    match move p {
+        .Mandelbrot(x) => { x.done(id, news); Piece.Mandelbrot(move x) }
         other => move other,
     }
 }

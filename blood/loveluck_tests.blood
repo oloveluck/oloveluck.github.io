@@ -106,59 +106,130 @@ test "the quick logarithm is close to the real one" {
     }
 }
 
-priv fn covered(m: Mandelbrot) -> bool {
-    for l in m.layers() {
-        if l.alpha >= 1.0 && m.half_w * (l.scale - 1.0) + 1e-6 >= std.f64.abs(l.x) && m.half_h * (l.scale - 1.0) + 1e-6 >= std.f64.abs(l.y) { return true }
+/// Draws everything the piece asks for, or pretends to.
+priv fn serve(mut m: Mandelbrot, most: u64) {
+    for _ in 0..most {
+        let .Some(job) = m.claim() else { return }
+        m.done(job.id, TileNews { most: 10.0, inside: 0, edge: .None })
     }
-    false
+}
+
+/// Whether every part of the canvas has a tile over it.
+priv fn covered(m: Mandelbrot) -> bool {
+    let layers = m.layers()
+    for i in 0..=8u64 {
+        for j in 0..=8u64 {
+            let x = (i.to_f64() / 4.0 - 1.0) * m.half_w * 0.999
+            let y = (j.to_f64() / 4.0 - 1.0) * m.half_h * 0.999
+            let hit = false
+            for l in layers { if l.x <= x && x <= l.x + l.scale && l.y <= y && y <= l.y + l.scale { hit = true } }
+            if !hit { return false }
+        }
+    }
+    true
 }
 
 test "a dive goes deeper, stays covered, and answers a tap" {
-    let m = Mandelbrot.new(160.0, 120.0)
+    let m = Mandelbrot.new(160.0, 120.0, 1.0)
     assert m.layers().len() == 0
-    let start = m.view.half
+    serve(mut m, 400)
+    assert m.ready == 1.0 && covered(m)
+    let start = m.zoom
     for i in 0..900u64 {
-        let tap = i == 500 || i == 501
-        m.step(DT, Input { x: 0.2, y: -0.1, held: i == 500, present: tap })
-        // Pictures take a while, and a stale answer is ignored.
-        m.done(12345678)
-        if i % 20 == 5 { m.done(m.serial) }
-        if i > 6 { assert covered(m) }
+        m.step(DT, Input { x: 0.2, y: -0.1, held: i == 500, present: i == 500 || i == 501 })
+        serve(mut m, 1)
+        assert covered(m)
     }
-    assert m.view.half < start * 0.1 && !m.free
+    assert m.zoom > start + 3.0 && !m.free && m.loose
+    // Nothing drawn, no headway.
+    for _ in 0..600 { m.step(DT, Input {}) }
+    assert m.zoom < start + 20.0
 }
 
-test "a hand on the Mandelbrot set moves it exactly, and a tap dives again" {
-    let m = Mandelbrot.new(160.0, 120.0)
-    m.done(m.serial)
+test "a hand on the Mandelbrot set moves it exactly, and there is no bottom" {
+    let m = Mandelbrot.new(160.0, 120.0, 1.0)
+    serve(mut m, 400)
     // Zooming keeps the point under the pointer where it is.
     let input = Input { x: 0.5, y: -0.25, present: true }
-    let spot = m.under(input)
-    for _ in 0..10 { m.step(DT, Input { wheel: 0.2, ..input }) }
-    let after = m.under(input)
-    assert near(after.re, spot.re, 1e-9) && near(after.im, spot.im, 1e-9) && near(m.view.half, 1.35 / 4.0, 1e-9)
+    let (re, im) = m.point(m.pointed(input))
+    for _ in 0..4000 { m.step(DT, Input { wheel: 0.5, ..input }) }
+    assert near(m.zoom, WHOLE_ZOOM + 2000.0, 1e-6)
+    let at = m.place(re, im)
+    let want = m.pointed(input)
+    // It was only named to so many digits; below them it is wherever the zoom began.
+    assert m.free && at.abs() > 0.0 && want.abs() > 0.0
+    let (deep_re, deep_im) = m.point(want)
+    for _ in 0..20 { m.step(DT, Input { wheel: 0.5, ..input }) }
+    let after = m.place(deep_re, deep_im)
+    assert near(after.re, want.re, 1e-9) && near(after.im, want.im, 1e-9)
     // So does dragging, for the point that was grabbed.
     m.step(DT, Input { held: true, ..input })
     m.step(DT, Input { x: 0.3, y: 0.15, dx: -0.2, dy: 0.4, held: true, present: true })
-    let carried = m.under(Input { x: 0.3, y: 0.15, present: true })
-    assert near(carried.re, spot.re, 1e-9) && near(carried.im, spot.im, 1e-9)
-    m.step(DT, Input {})
-    // Left alone it is still, finishes one good picture, and wants no more.
-    let held = m.view
-    for _ in 0..60 {
+    let to = m.pointed(Input { x: 0.3, y: 0.15, present: true })
+    let carried = m.place(deep_re, deep_im)
+    assert near(carried.re, to.re, 1e-9) && near(carried.im, to.im, 1e-9)
+    // Let go, it glides to a stop, draws what it shows, and wants no more.
+    for _ in 0..240 {
         m.step(DT, Input {})
-        m.done(m.serial)
+        serve(mut m, 60)
     }
-    assert m.view.half == held.half && m.view.re == held.re && !m.unsettled() && covered(m)
-    m.step(DT, Input { held: true, present: true })
-    m.step(DT, Input { present: true })
-    assert !m.free && m.waiting
+    assert !m.unsettled() && covered(m)
+}
+
+test "long numbers add, multiply and measure" {
+    let a = fixed_shift([3u32, 7u32], 0.5, 0, 6)
+    assert near(fixed_to_f64(a), 3.5 + 7.0 / LIMB, 1e-15)
+    for e in [0u64, 1, 31, 32, 33, 100, 1000] {
+        for x in [1.0, -1.0, 0.3, -2.75, 123456.789] {
+            let moved = fixed_shift(a, x, e, 40)
+            if e == 0 && x < -3.0 || x > 1000.0 && e < 31 { continue }
+            assert near(fixed_gap(moved, a, e), x, 1e-9 * std.f64.abs(x))
+        }
+    }
+    let out: Vec<u32> = Vec.filled<u32>(4, 0u32)
+    fixed_mul([1u32, 0x8000_0000u32, 0u32, 1u32], [2u32, 0x4000_0000u32, 0u32, 0u32], 4, mut out)
+    // 1.5 * 2.25, and the last place times 2.25.
+    assert out[0] == 3u32 && out[1] == 0x6000_0000u32 && out[2] == 0u32 && out[3] == 2u32
+    let floored = fixed_floor([5u32, 0xffff_ffffu32], 4)
+    assert floored.len() == 2 && floored[0] == 5u32 && floored[1] == 0xc000_0000u32
+}
+
+/// The part of two pictures that is plainly different.
+priv fn unlike(a: [u8], b: [u8]) -> f64 {
+    let bad: u64 = 0
+    for i in 0..a.len() {
+        let (p, q) = (a[i].to_f64(), b[i].to_f64())
+        if std.f64.abs(p - q) > 20.0 { bad += 1 }
+    }
+    bad.to_f64() / a.len().to_f64()
+}
+
+test "a deep tile is the same drawn from any reference, and the same as a plain one" {
+    let bytes = TILE_WIDE * TILE_WIDE * 4
+    let a: Vec<u8> = Vec.filled<u8>(bytes, 0u8)
+    let b: Vec<u8> = Vec.filled<u8>(bytes, 0u8)
+    let d = DIVES[2]
+    let re: Vec<u32> = [d.re[i] for i in 0..10u64]
+    let im: Vec<u32> = [d.im[i] for i in 0..10u64]
+    let r = Reference.new(re, im, 4000)
+    let work = TileWork { level: 12, limit: 4000, deep: true, x: -2.0, y: -2.0, aim_x: 128.0, aim_y: 128.0 }
+    let news = draw_tile(work, mut r, mut a.view_of_mut())
+    assert news.edge is .Some(_) && news.most > 30.0
+    let none = Reference.none()
+    let size = std.f64.exp2(-12.0)
+    let plain = TileWork { deep: false, x: fixed_to_f64(re) - 4.0 - 2.0 * size, y: fixed_to_f64(im) - 4.0 - 2.0 * size, ..work }
+    let _ = draw_tile(plain, mut none, mut b.view_of_mut())
+    assert unlike(a, b) < 0.02
+    // Far deeper than an `f64` could tell two points apart.
+    let _ = draw_tile(TileWork { level: 150, ..work }, mut r, mut a.view_of_mut())
+    let far = Reference.new(fixed_shift(re, 1.3, 150, 10), fixed_shift(im, -0.7, 150, 10), 4000)
+    let _ = draw_tile(TileWork { level: 150, x: -3.3, y: -1.3, ..work }, mut far, mut b.view_of_mut())
+    assert unlike(a, b) < 0.02
 }
 
 test "a job's rows can be drawn apart, and nonsense is refused" {
     let jobs = [
         Julia.new().job(), Newton.new().job(), Gasket.new().job(), Mobius.new().job(),
-        Mandelbrot.new(64.0, 48.0).job() ?? Julia.new().job(),
     ]
     for job in jobs {
         let whole: Vec<u8> = Vec.filled<u8>(64 * 48 * 4, 0u8)
@@ -205,7 +276,7 @@ test "every piece opens, fills a frame, and refuses a short buffer" {
         let .Some(piece) = Piece.open(name, 160.0, 120.0, 1.0) else { assert false; return }
         if piece.painted() {
             for i in 0..4u64 { piece = (move piece).step(i.to_f64() * DT, DT, Input { x: 0.2, present: true }, 160.0, 120.0) }
-            assert piece.job() is .Some(_)
+            assert piece.tiled() || piece.job() is .Some(_)
             continue
         }
         let drawn: u64 = 0
@@ -236,11 +307,11 @@ test "a told Julia set starts at its point, follows it, and comes to rest" {
 }
 
 test "the Mandelbrot set knows which point is under the pointer" {
-    let m = Mandelbrot.new(160.0, 120.0)
+    let m = Mandelbrot.new(160.0, 120.0, 1.0)
     let mid = m.under(Input { x: 0.8, y: 0.8 })
-    assert mid.re == m.view.re && mid.im == m.view.im
+    assert near(mid.re, WHOLE_RE - 4.0, 1e-12) && near(mid.im, 0.0, 1e-12)
     let up = m.under(Input { x: 0.0, y: -1.0, present: true })
-    assert near(up.re, m.view.re, 1e-12) && near(up.im, m.view.im + m.view.half, 1e-9)
+    assert near(up.re, mid.re, 1e-12) && near(up.im, std.f64.exp2(-WHOLE_ZOOM), 1e-9)
 }
 
 test "four at a time agrees with one at a time" {

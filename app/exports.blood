@@ -71,41 +71,109 @@ pub fn site_pixels(handle: u64, slot: u32, mut out: [u8]) -> u32 {
 }
 
 /// The picture slot `slot` wants, as `job_words` lays it out. Returns the numbers written: 0 if it
-/// wants none, and 1 if it is not made by jobs at all.
+/// wants none, 1 if it is not made by jobs at all, and 2 if it is made of tiles.
 @export("site_job")
 pub fn site_job(handle: u64, slot: u32, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 1u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     let i = slot.to_u64()
     if i >= s.model.stages.len() || !s.model.stages[i].painted || out.len() < JOB_WORDS { return 1u32 }
+    if s.model.stages[i].tiled() { return 2u32 }
     let .Some(job) = s.model.stages[i].job() else { return 0u32 }
     out[0] = job.kind.to_f64()
-    out[1] = job.picture.to_f64()
-    out[2] = job.serial.to_f64()
-    out[3] = if job.draft { 1.0 } else { 0.0 }
-    for k in 0..9u64 { out[4 + k] = job.nums[k] }
+    for k in 0..9u64 { out[1 + k] = job.nums[k] }
     JOB_WORDS.to_u32()
 }
 
-/// Kind, picture, serial and whether a draft will do, then the job's nine numbers.
-priv const JOB_WORDS: u64 = 13
+/// The kind, then the job's nine numbers.
+priv const JOB_WORDS: u64 = 10
 
 /// Draws some rows of a job's picture. Needs no state, so any copy of this module can do it.
 @export("site_fill")
 pub fn site_fill(job: [f64], w: u32, h: u32, samples: u32, first: u32, rows: u32, mut out: [u8]) -> u32 {
     if job.len() < JOB_WORDS { return 0u32 }
-    let nums: [f64; 9] = [job[4], job[5], job[6], job[7], job[8], job[9], job[10], job[11], job[12]]
+    let nums: [f64; 9] = [job[1], job[2], job[3], job[4], job[5], job[6], job[7], job[8], job[9]]
     let work = loveluck.Job { kind: job[0].to_u64(), nums }
     if work.fill(w.to_u64(), h.to_u64(), samples.to_u64(), first.to_u64(), rows.to_u64(), mut out) { 1u32 } else { 0u32 }
 }
 
-/// Tells slot `slot` that its picture `serial` is finished.
-@export("site_done")
-pub fn site_done(handle: u64, slot: u32, serial: f64) {
+/// Before the two coordinates of a tile's reference: the tile, then what `TileWork` holds, then
+/// which reference it is, how far to follow it and the limbs in each coordinate.
+priv const TILE_WORDS: u64 = 11
+
+/// Takes the next tile slot `slot` wants drawn. Returns the numbers written, or 0.
+@export("site_claim")
+pub fn site_claim(handle: u64, slot: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let i = slot.to_u64()
+    if i >= s.model.stages.len() { return 0u32 }
+    let .Some(job) = s.model.stages[i].claim() else { return 0u32 }
+    let n = job.re.len()
+    if out.len() < TILE_WORDS + 2 * n { return 0u32 }
+    let w = job.work
+    let head: [f64; 11] = [
+        job.id.to_f64(), w.level.to_f64(), w.limit.to_f64(), if w.deep { 1.0 } else { 0.0 }, w.x, w.y, w.aim_x, w.aim_y,
+        job.reference.to_f64(), job.steps.to_f64(), n.to_f64(),
+    ]
+    for k in 0..TILE_WORDS { out[k] = head[k] }
+    for k in 0..n {
+        out[TILE_WORDS + k] = job.re[k].to_f64()
+        out[TILE_WORDS + n + k] = job.im[k].to_f64()
+    }
+    (TILE_WORDS + 2 * n).to_u32()
+}
+
+/// Follows the reference in a tile's numbers. Returns a handle for `site_draw`.
+@export("site_refer")
+pub fn site_refer(tile: [f64]) -> u64 {
+    if tile.len() < TILE_WORDS { return 0 }
+    let n = tile[10].to_u64()
+    if n == 0 || tile.len() < TILE_WORDS + 2 * n { return 0 }
+    let re: Vec<u32> = [tile[TILE_WORDS + k].to_u32() for k in 0..n]
+    let im: Vec<u32> = [tile[TILE_WORDS + n + k].to_u32() for k in 0..n]
+    std.hot.box_new<loveluck.Reference>(loveluck.Reference.new(re, im, tile[9].to_u64()))
+}
+
+@export("site_forget")
+pub fn site_forget(reference: u64) -> bool { std.hot.try_box_drop<loveluck.Reference>(reference) }
+
+/// Draws a tile, and writes what `site_drawn` wants to know. Needs no other state.
+@export("site_draw")
+pub fn site_draw(reference: u64, tile: [f64], mut news: [f64], mut out: [u8]) -> u32 {
+    if tile.len() < TILE_WORDS || news.len() < 5 { return 0u32 }
+    let work = loveluck.TileWork {
+        level: tile[1].to_u64(), limit: tile[2].to_u64(), deep: tile[3] == 1.0,
+        x: tile[4], y: tile[5], aim_x: tile[6], aim_y: tile[7],
+    }
+    let learned = if work.deep {
+        let .Some(r) = std.hot.try_box_take<loveluck.Reference>(reference) else { return 0u32 }
+        let learned = loveluck.draw_tile(work, mut r, mut out)
+        std.hot.box_put<loveluck.Reference>(reference, move r)
+        learned
+    } else {
+        let r = loveluck.Reference.none()
+        loveluck.draw_tile(work, mut r, mut out)
+    }
+    news[0] = learned.most
+    news[1] = learned.inside.to_f64()
+    news[2] = if learned.edge is .Some(_) { 1.0 } else { 0.0 }
+    if learned.edge is .Some(p) {
+        news[3] = p.re
+        news[4] = p.im
+    }
+    1u32
+}
+
+/// Tells slot `slot` that tile `id` is drawn.
+@export("site_drawn")
+pub fn site_drawn(handle: u64, slot: u32, id: u32, most: f64, inside: f64, found: f64, x: f64, y: f64) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
     let i = slot.to_u64()
-    if i < s.model.stages.len() { s.model.stages[i].done(serial.to_u64()) }
+    if i >= s.model.stages.len() { return }
+    let edge: Option<loveluck.Cx> = if found == 1.0 { .Some(loveluck.Cx { re: x, im: y }) } else { .None }
+    s.model.stages[i].done(id, loveluck.TileNews { most, inside: inside.to_u64(), edge })
 }
 
 /// Zooms the page's piece by `octaves` about a point. Returns whether it has one.

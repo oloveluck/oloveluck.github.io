@@ -1,103 +1,163 @@
-/// An endless dive into the Mandelbrot set. Each picture shows a view half the size of the one
-/// before, and the canvas glides from one to the next while the picture after that is made. A
-/// tap turns the dive toward whatever is under it. Scrolling or dragging takes over altogether:
-/// the view then goes wherever the hand does, over whatever pictures there are, and new ones
-/// are made to match.
+/// The Mandelbrot set as a map without a last page. Square tiles are drawn at whatever depth is
+/// on screen and kept, wider ones standing in until finer ones arrive, so the view can go
+/// anywhere at once. Left alone it dives by itself; a tap turns the dive toward what is under
+/// it, and scrolling or dragging takes over altogether.
 namespace loveluck
 
-/// Pictures the browser keeps for us.
-priv const PICTURES: u32 = 6
-/// Seconds a view must be still before it is worth a finished picture.
-priv const STILL: f64 = 0.14
-priv const WIDEST: f64 = 2.4
 /// Doublings per second.
-priv const DIVE: f64 = 0.58
+priv const DIVE: f64 = 0.6
 /// Seconds at the whole set before a dive, and at the bottom after it.
-priv const REST: f64 = 2.5
-priv const DISSOLVE: f64 = 1.6
-/// Beyond this, neighbouring pixels are nearly the same `f64`.
-priv const DEEPEST: f64 = 4e-13
+priv const REST: f64 = 2.0
+priv const FADE: f64 = 0.9
+/// How far the dives chosen here go, in doublings: about as many digits as there are below.
+priv const DIVE_DEPTH: f64 = 170.0
+/// Where digits would outgrow the space for them. Nobody will scroll this far.
+priv const DEEPEST: f64 = 50000.0
+priv const WIDEST: f64 = -1.3
+/// Tiles below this level need more than ordinary numbers.
+priv const PLAIN: u64 = 30
+/// How many levels wider the tiles are that stand in for missing ones.
+priv const STAND_IN: u64 = 3
+/// Seconds the browser takes to fade a tile in.
+priv const ARRIVAL: f64 = 0.3
+/// Seconds without a hand before the view counts as still.
+priv const STILL: f64 = 0.16
+priv const GLIDE_DECAY: f64 = 4.5
 /// The set lies inside the circle of radius 2; a larger one makes the shading smooth.
 priv const BAIL: f64 = 1000.0
 /// Where a lane that has nothing left to do waits.
 priv const AWAY: f64 = 1e9
 
-@derive(Copy)
-pub struct View { pub re: f64, pub im: f64, pub half: f64 }
+/// The whole set. Everywhere here coordinates have 4 added, which keeps them positive.
+priv const WHOLE_RE: f64 = 3.35
+priv const WHOLE_IM: f64 = 4.0
+priv const WHOLE_ZOOM: f64 = -0.43
 
 @derive(Copy)
-priv struct Dive { at: Cx, deepest: f64 }
+priv struct Dive { re: [u32; 10], im: [u32; 10] }
 
-/// Points where the set is a spiral all the way down. The first and third are exact: their
-/// orbits land on a repelling cycle.
-priv const DIVES: [Dive; 4] = [
-    Dive { at: Cx { re: -0.7766105925997019, im: 0.13460896167502817 }, deepest: DEEPEST },
-    Dive { at: Cx { re: 0.2549870375144766, im: 0.0005679790528465 }, deepest: 1e-10 },
-    Dive { at: Cx { re: -0.10109636384562216, im: 0.9562865108091415 }, deepest: DEEPEST },
-    Dive { at: Cx { re: -0.743643887037158704, im: 0.131825904205311970 }, deepest: 2e-9 },
+/// Points where the set is a spiral all the way down: their orbits land on a repelling cycle.
+priv const DIVES: [Dive; 3] = [
+    Dive {
+        re: [0x00000003u32, 0x39300c57u32, 0x0e9e2a3eu32, 0xe0dcfde9u32, 0x591b9ef5u32, 0x810746c8u32, 0xf69a2618u32, 0x63884c1cu32, 0xefd44d10u32, 0x07e8bf0cu32],
+        im: [0x00000004u32, 0x2275bba0u32, 0x248c239cu32, 0x998af0eeu32, 0x2e08ed4du32, 0x8c504885u32, 0x7d98a9b2u32, 0x2bf4e7d3u32, 0xae4e6c69u32, 0x0ecf219fu32],
+    },
+    Dive {
+        re: [0x00000004u32, 0x4146d49bu32, 0x075278c4u32, 0x357710f8u32, 0xfe3afdebu32, 0x2f453bf8u32, 0xcd0fa2d4u32, 0x9d152071u32, 0xbb2b11cfu32, 0x992a5527u32],
+        im: [0x00000004u32, 0x0025391bu32, 0x74efff2eu32, 0x6c09caa1u32, 0x71f77784u32, 0x169f5a38u32, 0xa112e3abu32, 0xa5d3a82bu32, 0x3e927355u32, 0x31fb8a06u32],
+    },
+    Dive {
+        re: [0x00000003u32, 0xe61e8c77u32, 0x89dd7f39u32, 0xc3026965u32, 0xcf2be722u32, 0x8bcbf760u32, 0x3ecc24a4u32, 0xbe12e2e1u32, 0xa966d7d4u32, 0x154330dbu32],
+        im: [0x00000004u32, 0xf4cf3159u32, 0x87fd9754u32, 0xabd1ba7bu32, 0x50012649u32, 0xf2529260u32, 0xbb7bc6a4u32, 0xda41665cu32, 0xcd7b7d96u32, 0x27d124cfu32],
+    },
 ]
-
-priv const WHOLE: View = View { re: -0.65, im: 0.0, half: 1.35 }
-
-@derive(Copy)
-priv struct Shot { id: u32, view: View }
 
 /// What became of one point: whether it escaped, its smooth step count, how brightly its slope
 /// is lit, and its distance from the set in pixels.
 @derive(Copy)
 pub struct Escape { pub out: bool, pub count: f64, pub light: f64, pub away: f64 }
 
+priv struct Tile {
+    id: u32
+    level: u64
+    /// Its lower left corner.
+    re: Vec<u32>
+    im: Vec<u32>
+    /// Being drawn now, able to be shown, and worth drawing again with more steps.
+    asked: bool
+    shown: bool
+    redo: bool
+    born: f64
+    /// The last arrangement that wanted it.
+    used: u64
+}
+
+priv struct Want { level: u64, re: Vec<u32>, im: Vec<u32>, rank: f64 }
+
+/// A tile's place: its corner, and where that is from the middle of the view in halves of it.
+priv struct Cell { re: Vec<u32>, im: Vec<u32>, x: f64, y: f64 }
+
+/// A tile for the browser to have drawn.
+pub struct TileJob {
+    pub id: u32
+    pub work: TileWork
+    /// Which reference it is measured from, that point, and how far to follow it.
+    pub reference: u64
+    pub re: Vec<u32>
+    pub im: Vec<u32>
+    pub steps: u64
+}
+
 pub struct Mandelbrot {
-    /// Half the canvas, in shorter sides of it, and that side in points.
+    /// Half the canvas, in shorter sides of it, and that side in device pixels.
     priv half_w: f64
     priv half_h: f64
     priv short: f64
-    priv view: View
-    /// Where the glide toward the next picture began.
-    priv from: View
-    /// Finished pictures. In a dive the widest is first; by hand the oldest is.
-    priv shots: Vec<Shot>
-    /// The one the view is gliding toward.
-    priv goal: u64
-    priv aim: Cx
-    /// The aim was a tap, so keep moving it onto the edge of the set.
+    priv re: Vec<u32>
+    priv im: Vec<u32>
+    /// The shorter side shows `2 / 2^zoom` of the plane.
+    priv zoom: f64
+    priv time: f64
+    priv tiles: Vec<Tile>
+    priv room: u64
+    priv wants: Vec<Want>
+    priv placed: Vec<Layer>
+    priv round: u64
+    priv changed: bool
+    /// The part of the view whose own tiles are here.
+    priv ready: f64
+    priv ref_re: Vec<u32>
+    priv ref_im: Vec<u32>
+    priv ref_id: u64
+    priv ref_level: u64
+    /// Steps allowed, over the usual.
+    priv effort: u64
+    priv aim_re: Vec<u32>
+    priv aim_im: Vec<u32>
+    /// The aim was a tap, so keep moving it onto the edge of the set as that comes into focus.
     priv loose: bool
-    priv deepest: f64
+    priv aim_level: u64
     priv dive: u64
     priv rest: f64
     priv speed: f64
-    /// The picture being made.
-    priv job: Shot
-    priv serial: u64
-    priv busy: bool
-    /// No picture has been finished yet.
-    priv first: bool
-    /// The view waits here for the picture a tap asked for.
-    priv waiting: bool
-    /// The job, or the picture dissolving in, is the whole set again.
-    priv returning: bool
-    priv fade: f64
+    /// How visible everything is, and whether it is on its way out.
+    priv veil: f64
+    priv leaving: bool
     /// The visitor has the view.
     priv free: bool
-    priv draft: bool
-    /// The newest picture was a draft.
-    priv rough: bool
     priv still: f64
+    priv focus: Cx
     priv pressed: bool
     priv strayed: f64
+    /// Halves of the view per second, after a drag lets go.
+    priv drift: Cx
 }
 
-pub fn Mandelbrot.new(width: f64, height: f64) -> Mandelbrot {
+pub fn Mandelbrot.new(width: f64, height: f64, density: f64) -> Mandelbrot {
     let short = std.f64.min(width, height)
-    Mandelbrot {
-        half_w: 0.5 * width / short, half_h: 0.5 * height / short, short,
-        view: WHOLE, from: WHOLE, shots: [], goal: 0,
-        aim: DIVES[0].at, loose: false, deepest: DIVES[0].deepest, dive: 0,
-        rest: REST, speed: 0.0,
-        job: Shot { id: 0u32, view: WHOLE }, serial: 1, busy: true,
-        first: true, waiting: false, returning: false, fade: 0.0,
-        free: false, draft: false, rough: false, still: 0.0, pressed: false, strayed: 0.0,
+    let none: [u32; 1] = [0u32]
+    // Enough for the view three times over.
+    let pixels = width * height * density * density
+    let m = Mandelbrot {
+        half_w: 0.5 * width / short, half_h: 0.5 * height / short, short: short * density,
+        re: fixed_shift(none, WHOLE_RE, 0, 4), im: fixed_shift(none, WHOLE_IM, 0, 4), zoom: WHOLE_ZOOM,
+        time: 0.0, tiles: [], room: std.f64.clamp(3.5 * pixels / 65536.0 + 60.0, 90.0, 460.0).to_u64(),
+        wants: [], placed: [], round: 0, changed: true, ready: 0.0,
+        ref_re: [], ref_im: [], ref_id: 0, ref_level: 0, effort: 1,
+        aim_re: [], aim_im: [], loose: false, aim_level: 0, dive: 0,
+        rest: REST, speed: 0.0, veil: 1.0, leaving: false,
+        free: false, still: 0.0, focus: Cx {}, pressed: false, strayed: 0.0, drift: Cx {},
     }
+    m.take_dive()
+    m.arrange()
+    m
+}
+
+priv fn Mandelbrot.take_dive(mut m: Mandelbrot) {
+    let d = DIVES[m.dive]
+    m.aim_re = [d.re[i] for i in 0..10u64]
+    m.aim_im = [d.im[i] for i in 0..10u64]
+    m.loose = false
 }
 
 pub fn mandelbrot_palette() -> Palette {
@@ -115,127 +175,398 @@ pub fn mandelbrot_palette() -> Palette {
     ])
 }
 
-/// Plane units per point in `view`.
-priv fn Mandelbrot.unit(m: Mandelbrot, view: View) -> f64 { 2.0 * view.half / m.short }
-
-priv fn View.nearer(v: View, aim: Cx) -> View {
-    View { re: aim.re + (v.re - aim.re) * 0.5, im: aim.im + (v.im - aim.im) * 0.5, half: v.half * 0.5 }
+/// The whole doublings in the zoom, and what is left: `half = left / 2^whole`.
+priv fn Mandelbrot.half(m: Mandelbrot) -> (u64, f64) {
+    let whole = std.f64.max(0.0, std.f64.floor(m.zoom))
+    (whole.to_u64(), std.f64.exp2(whole - m.zoom))
 }
 
-/// A picture the browser has room for, letting go of one if it must: in a dive the widest, by
-/// hand the oldest but for the widest, which is what lies behind everything else.
-priv fn Mandelbrot.spare(mut m: Mandelbrot) -> u32 {
-    for id in 0u32..PICTURES {
-        let taken = false
-        for s in m.shots { if s.id == id { taken = true } }
-        if !taken { return id }
+/// The point `by` halves of the view from its middle.
+priv fn Mandelbrot.point(m: Mandelbrot, by: Cx) -> (Vec<u32>, Vec<u32>) {
+    let (e, f) = m.half()
+    let n = e / 32 + 5
+    (fixed_shift(m.re, by.re * f, e, n), fixed_shift(m.im, by.im * f, e, n))
+}
+
+/// How many halves of the view `(re, im)` is from its middle.
+priv fn Mandelbrot.place(m: Mandelbrot, re: [u32], im: [u32]) -> Cx {
+    let (e, f) = m.half()
+    Cx { re: fixed_gap(re, m.re, e) / f, im: fixed_gap(im, m.im, e) / f }
+}
+
+priv fn Mandelbrot.pan(mut m: Mandelbrot, by: Cx) {
+    let (re, im) = m.point(by)
+    // Stay where there is something to see.
+    if re[0] >= 1u32 && re[0] <= 5u32 { m.re = move re }
+    if im[0] >= 2u32 && im[0] <= 5u32 { m.im = move im }
+}
+
+/// Zooms in by `octaves`, keeping the point `about` halves from the middle where it is.
+priv fn Mandelbrot.dolly(mut m: Mandelbrot, octaves: f64, about: Cx) {
+    let to = std.f64.clamp(m.zoom + octaves, WIDEST, DEEPEST)
+    let k = 1.0 - std.f64.exp2(m.zoom - to)
+    m.pan(about.scale(k))
+    m.zoom = to
+}
+
+/// The level whose pixels are nearest the canvas's own. While moving, slightly larger ones will
+/// do; at rest they are never much larger.
+priv fn Mandelbrot.level(m: Mandelbrot) -> u64 {
+    let exact = m.zoom + std.f64.log2(m.short) - 7.0
+    let want = if m.free && m.still > STILL { std.f64.ceil(exact - 0.15) } else { std.f64.floor(exact + 0.35) }
+    std.f64.max(0.0, want).to_u64()
+}
+
+/// The tiles of `level` that touch the part of the view within `reach` of `about`.
+priv fn Mandelbrot.cells(m: Mandelbrot, level: u64, about: Cx, reach_x: f64, reach_y: f64) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    let (low_re, low_im) = m.point(Cx { re: about.re - reach_x, im: about.im - reach_y })
+    let (e, f) = m.half()
+    // A tile's width in halves of the view.
+    let wide = 4.0 * std.f64.exp2(e.to_f64() - level.to_f64()) / f
+    let rows: Vec<Cell> = []
+    let im = fixed_floor(low_im, level)
+    while im[0] < 8u32 && rows.len() < 64 {
+        let y = fixed_gap(im, m.im, e) / f
+        if y >= about.im + reach_y { break }
+        let next = fixed_floor(fixed_shift(im, 4.0, level, 1), level)
+        rows.push(Cell { re: [], im: move im, x: 0.0, y })
+        im = move next
     }
-    let drop: u64 = 0
-    if m.free {
-        let widest: u64 = 0
-        for i in 0..m.shots.len() { if m.shots[i].view.half > m.shots[widest].view.half { widest = i } }
-        if widest == 0 { drop = 1 }
+    let re = fixed_floor(low_re, level)
+    let columns: u64 = 0
+    while re[0] < 8u32 && columns < 64 {
+        let x = fixed_gap(re, m.re, e) / f
+        if x >= about.re + reach_x { break }
+        for r in rows {
+            if x + wide > about.re - reach_x && r.y + wide > about.im - reach_y {
+                out.push(Cell { re: re.clone(), im: r.im.clone(), x, y: r.y })
+            }
+        }
+        re = fixed_floor(fixed_shift(re, 4.0, level, 1), level)
+        columns += 1
     }
-    let id = m.shots[drop].id
-    m.shots.retain { s => s.id != id }
-    m.goal = m.goal.saturating_sub(1)
-    id
+    out
 }
 
-priv fn Mandelbrot.start(mut m: Mandelbrot, view: View, draft: bool) {
-    m.job = Shot { id: m.spare(), view }
-    m.serial += 1
-    m.busy = true
-    m.draft = draft
+priv fn Mandelbrot.find(m: Mandelbrot, level: u64, re: [u32], im: [u32]) -> Option<u64> {
+    for i in 0..m.tiles.len() {
+        if m.tiles[i].level == level && fixed_same(m.tiles[i].re, re) && fixed_same(m.tiles[i].im, im) { return .Some(i) }
+    }
+    .None
 }
 
-pub fn Mandelbrot.job(m: Mandelbrot) -> Option<Job> {
-    if !m.busy { return .None }
-    let v = m.job.view
-    .Some(Job {
-        kind: JOB_MANDELBROT, picture: m.job.id, serial: m.serial, draft: m.draft,
-        nums: [v.re, v.im, v.half, limit_at(v.half).to_f64(), 0.0, 0.0, 0.0, 0.0, 0.0],
-    })
+/// Notes that a tile is wanted, and asks for it unless it is here or on its way. Returns the
+/// tile if it can be shown.
+priv fn Mandelbrot.want(mut m: Mandelbrot, level: u64, c: Cell, rank: f64) -> Option<u64> {
+    let found = m.find(level, c.re, c.im)
+    if found is .Some(i) {
+        m.tiles[i].used = m.round
+        if m.tiles[i].asked || !m.tiles[i].redo { return if m.tiles[i].shown { .Some(i) } else { .None } }
+    }
+    m.wants.push(Want { level, re: c.re.clone(), im: c.im.clone(), rank })
+    match found { .Some(i) => if m.tiles[i].shown { .Some(i) } else { .None }, .None => .None }
 }
 
-/// Hears that the picture `serial` is finished.
-pub fn Mandelbrot.done(mut m: Mandelbrot, serial: u64) {
-    if !m.busy || serial != m.serial { return }
-    m.busy = false
-    m.take_in()
+/// Works out which tiles to show for the view as it is now, and which to ask for.
+priv fn Mandelbrot.arrange(mut m: Mandelbrot) {
+    m.changed = false
+    m.round += 1
+    m.wants.clear()
+    let level = m.level()
+    let (e, f) = m.half()
+    let (reach_x, reach_y) = (2.0 * m.half_w, 2.0 * m.half_h)
+    let middle = Cx {}
+    let show: Vec<bool> = [false for _ in 0..m.tiles.len()]
+    let wide = 4.0 * std.f64.exp2(e.to_f64() - level.to_f64()) / f
+    // Wide tiles first: a few cover the view and its surroundings.
+    let rough = level.saturating_sub(STAND_IN)
+    if rough < level {
+        for c in m.cells(rough, middle, reach_x * 1.4, reach_y * 1.4) {
+            let from = Cx { re: c.x + 4.0 * wide, im: c.y + 4.0 * wide }.sub(m.focus).abs()
+            let _ = m.want(rough, c, from)
+        }
+    }
+    let here: u64 = 0
+    let all: u64 = 0
+    for c in m.cells(level, middle, reach_x, reach_y) {
+        all += 1
+        let from = Cx { re: c.x + 0.5 * wide, im: c.y + 0.5 * wide }.sub(m.focus).abs()
+        if m.want(level, c, 100.0 + from) is .Some(i) {
+            here += 1
+            show[i] = true
+            if m.time - m.tiles[i].born > ARRIVAL { continue }
+        }
+        // Something wider has to show through for now.
+        for up in 1..=std.num.min(level, 14) {
+            let .Some(i) = m.find(level - up, fixed_floor(c.re, level - up), fixed_floor(c.im, level - up)) else { continue }
+            if !m.tiles[i].shown { continue }
+            m.tiles[i].used = m.round
+            show[i] = true
+            if m.time - m.tiles[i].born > ARRIVAL { break }
+        }
+    }
+    m.ready = here.to_f64() / std.f64.max(1.0, all.to_f64())
+    // Finer ones left from before are better than what stands in, and no worse than the rest.
+    for i in 0..m.tiles.len() {
+        let finer = m.tiles[i].level
+        if finer > level && finer <= level + 2 && m.tiles[i].shown { show[i] = true }
+    }
+    if !m.free {
+        // The next level, around where the dive is going.
+        let to = m.place(m.aim_re, m.aim_im)
+        let aim = Cx { re: std.f64.clamp(to.re, -reach_x, reach_x), im: std.f64.clamp(to.im, -reach_y, reach_y) }
+        for c in m.cells(level + 1, aim.scale(0.5), reach_x * 0.5, reach_y * 0.5) {
+            let from = Cx { re: c.x + 0.25 * wide, im: c.y + 0.25 * wide }.sub(aim).abs()
+            let _ = m.want(level + 1, c, 200.0 + from)
+        }
+    } else {
+        // Whatever a drag may bring in next.
+        for c in m.cells(level, middle, reach_x + wide, reach_y + wide) {
+            let from = Cx { re: c.x + 0.5 * wide, im: c.y + 0.5 * wide }.abs()
+            let _ = m.want(level, c, 300.0 + from)
+        }
+    }
+    m.wants.sort_by({ (a: Want, b: Want) -> std.Ordering => b.rank.cmp(a.rank) })
+    m.placed.clear()
+    for near in 0..=16u64 {
+        if level + 2 + near < 16 { continue }
+        let depth = level + 2 + near - 16
+        let size = 4.0 * std.f64.exp2(e.to_f64() - depth.to_f64()) / f
+        for i in 0..m.tiles.len() {
+            if !show[i] || m.tiles[i].level != depth { continue }
+            let p = m.place(m.tiles[i].re, m.tiles[i].im)
+            if p.re >= reach_x || p.im >= reach_y || p.re + size <= -reach_x || p.im + size <= -reach_y { continue }
+            m.placed.push(Layer { picture: m.tiles[i].id, scale: size * 0.5, x: p.re * 0.5, y: -(p.im + size) * 0.5, alpha: 1.0 })
+        }
+    }
+}
+
+/// The tiles to draw, widest first: the top left corner of each and its size, in shorter sides
+/// of the canvas from its middle.
+pub fn Mandelbrot.layers(m: Mandelbrot) -> Vec<Layer> {
+    let seen = ease(m.veil)
+    [Layer { alpha: seen, ..l } for l in m.placed]
+}
+
+/// Steps to allow at `level`. Deeper views need more to tell the edge from the inside.
+priv fn Mandelbrot.limit(m: Mandelbrot, level: u64) -> u64 { (1200 + 350 * level) * m.effort }
+
+/// Makes sure there is a reference near enough and exact enough for `level`.
+priv fn Mandelbrot.refer(mut m: Mandelbrot, level: u64) {
+    if m.ref_id > 0 && level < m.ref_level + 80 {
+        let p = m.place(m.ref_re, m.ref_im)
+        if std.f64.abs(p.re) < 4.0 * m.half_w + 2.0 && std.f64.abs(p.im) < 4.0 * m.half_h + 2.0 { return }
+    }
+    // Where the view is heading stays in sight longest.
+    let spot = if m.free { m.focus } else { m.place(m.aim_re, m.aim_im) }
+    let near = Cx { re: std.f64.clamp(spot.re, -2.0 * m.half_w, 2.0 * m.half_w), im: std.f64.clamp(spot.im, -2.0 * m.half_h, 2.0 * m.half_h) }
+    let (re, im) = m.point(near)
+    let n = level / 32 + 7
+    let none: [u32; 1] = [0u32]
+    m.ref_re = fixed_add(re, none, n)
+    m.ref_im = fixed_add(im, none, n)
+    m.ref_id += 1
+    m.ref_level = level
+}
+
+/// The next tile to draw, which now counts as being drawn.
+pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
+    while m.wants.pop() is .Some(w) {
+        let spot = m.find(w.level, w.re, w.im)
+        if spot is .Some(i) { if m.tiles[i].asked || !m.tiles[i].redo { continue } }
+        if spot.is_none() {
+            let fresh = Tile { id: m.tiles.len().to_u32(), level: w.level, re: w.re.clone(), im: w.im.clone(), asked: false, shown: false, redo: false, born: 0.0, used: m.round }
+            if m.tiles.len() < m.room {
+                m.tiles.push(move fresh)
+                spot = .Some(m.tiles.len() - 1)
+            } else {
+                // Let go of the one wanted longest ago.
+                let oldest = m.round
+                for i in 0..m.tiles.len() {
+                    if !m.tiles[i].asked && m.tiles[i].used < oldest {
+                        oldest = m.tiles[i].used
+                        spot = .Some(i)
+                    }
+                }
+                let .Some(i) = spot else { return .None }
+                fresh.id = m.tiles[i].id
+                m.tiles[i] = move fresh
+            }
+        }
+        let .Some(i) = spot else { return .None }
+        m.tiles[i].asked = true
+        m.tiles[i].redo = false
+        let deep = w.level > PLAIN
+        if deep { m.refer(w.level) }
+        let e = w.level
+        let (aim_x, aim_y) = if m.aim_re.len() == 0 { (128.0, 128.0) } else {
+            (fixed_gap(m.aim_re, w.re, e) * 64.0, 256.0 - fixed_gap(m.aim_im, w.im, e) * 64.0)
+        }
+        let x = if deep { fixed_gap(w.re, m.ref_re, e) } else { fixed_to_f64(w.re) - 4.0 }
+        let y = if deep { fixed_gap(w.im, m.ref_im, e) } else { fixed_to_f64(w.im) - 4.0 }
+        return .Some(TileJob {
+            id: m.tiles[i].id,
+            work: TileWork { level: e, limit: m.limit(e), deep, x, y, aim_x, aim_y },
+            reference: if deep { m.ref_id } else { 0 },
+            re: if deep { m.ref_re.clone() } else { [] },
+            im: if deep { m.ref_im.clone() } else { [] },
+            steps: m.limit(m.ref_level + 80),
+        })
+    }
+    .None
+}
+
+/// Hears that tile `id` is drawn, and what was learned.
+pub fn Mandelbrot.done(mut m: Mandelbrot, id: u32, news: TileNews) {
+    for i in 0..m.tiles.len() {
+        if m.tiles[i].id != id || !m.tiles[i].asked { continue }
+        m.tiles[i].asked = false
+        if !m.tiles[i].shown { m.tiles[i].born = m.time }
+        m.tiles[i].shown = true
+        let level = m.tiles[i].level
+        if news.inside > 0 && news.most > 0.6 * m.limit(level).to_f64() && m.effort < 64 {
+            // Points were still escaping when time ran out: some of the rest would have too.
+            m.effort *= 2
+            m.tiles[i].redo = true
+        }
+        if m.loose && level > m.aim_level && news.edge is .Some(p) {
+            let (x, y) = (fixed_gap(m.aim_re, m.tiles[i].re, level), fixed_gap(m.aim_im, m.tiles[i].im, level))
+            if x >= 0.0 && x < 4.0 && y >= 0.0 && y < 4.0 {
+                m.aim_level = level
+                m.aim_re = fixed_shift(m.tiles[i].re, p.re / 64.0, level, 0)
+                m.aim_im = fixed_shift(m.tiles[i].im, (256.0 - p.im) / 64.0, level, 0)
+            }
+        }
+        break
+    }
+    m.arrange()
 }
 
 /// The point under the pointer, or in the middle of the view when there is none.
 pub fn Mandelbrot.under(m: Mandelbrot, input: Input) -> Cx {
-    if !input.present { return Cx { re: m.view.re, im: m.view.im } }
-    Cx {
-        re: m.view.re + input.x * m.half_w * 2.0 * m.view.half,
-        im: m.view.im - input.y * m.half_h * 2.0 * m.view.half,
-    }
+    let (re, im) = m.point(if input.present { m.pointed(input) } else { Cx {} })
+    Cx { re: fixed_to_f64(re) - 4.0, im: fixed_to_f64(im) - 4.0 }
 }
+
+priv fn Mandelbrot.pointed(m: Mandelbrot, input: Input) -> Cx { Cx { re: input.x * m.half_w * 2.0, im: -input.y * m.half_h * 2.0 } }
 
 /// Hands the view over to the visitor.
 priv fn Mandelbrot.let_go(mut m: Mandelbrot) {
-    if m.free { return }
     m.free = true
-    m.busy = false
-    m.waiting = false
-    m.returning = false
-    m.fade = 0.0
-    m.rest = 0.0
+    m.leaving = false
+    m.veil = 1.0
     m.speed = 0.0
     m.still = 0.0
-    m.rough = true
+    m.changed = true
 }
 
 /// Follows a hand: scrolling zooms about the pointer, dragging carries the plane along.
 priv fn Mandelbrot.steer(mut m: Mandelbrot, dt: f64, input: Input) {
-    if m.first { return }
+    let before = m.still
     m.still += dt
+    if before <= STILL && m.still > STILL && m.free { m.changed = true }
+    if input.present { m.focus = m.pointed(input) }
     if input.wheel != 0.0 {
         m.let_go()
-        let about = m.under(input)
-        let half = std.f64.clamp(m.view.half * std.f64.exp2(-input.wheel), DEEPEST, WIDEST)
-        let k = half / m.view.half
-        m.view = View { re: about.re + (m.view.re - about.re) * k, im: about.im + (m.view.im - about.im) * k, half }
-        m.still = 0.0
+        m.drift = Cx {}
+        m.dolly(input.wheel, m.pointed(input))
     }
     if input.held {
-        if !m.pressed { m.strayed = 0.0 }
+        if !m.pressed {
+            m.strayed = 0.0
+            m.drift = Cx {}
+        }
         m.pressed = true
         m.strayed += std.f64.abs(input.dx) + std.f64.abs(input.dy)
-        if m.strayed > 0.02 && (input.dx != 0.0 || input.dy != 0.0) {
+        if m.strayed <= 0.02 { return }
+        let by = Cx { re: -input.dx * m.half_w * 2.0, im: input.dy * m.half_h * 2.0 }
+        if dt > 1e-4 { m.drift = m.drift.add(by.scale(1.0 / dt).sub(m.drift).scale(chase(18.0, dt))) }
+        if by.abs() > 0.0 {
             m.let_go()
-            m.view.re = std.f64.clamp(m.view.re - input.dx * m.half_w * 2.0 * m.view.half, -3.0, 2.0)
-            m.view.im = std.f64.clamp(m.view.im + input.dy * m.half_h * 2.0 * m.view.half, -2.0, 2.0)
-            m.still = 0.0
+            m.pan(by)
         }
         return
     }
-    if !m.pressed { return }
-    m.pressed = false
-    if m.strayed > 0.02 || m.view.half * 0.5 < DEEPEST { return }
-    // A tap: dive from here.
-    m.aim = m.edge_near(m.view, m.under(Input { present: true, ..input }))
-    m.loose = true
-    m.deepest = DEEPEST
-    m.rest = 0.0
-    m.fade = 0.0
-    m.returning = false
-    if m.free {
-        // Only pictures at least as wide as the view belong behind a dive.
-        let kept: Vec<Shot> = []
-        for s in m.shots { if s.view.half >= m.view.half * 0.999 { kept.push(s) } }
-        if kept.len() > 0 { m.shots = move kept }
-        m.shots.sort_by({ (a: Shot, b: Shot) -> std.Ordering => b.view.half.cmp(a.view.half) })
-        m.goal = m.shots.len() - 1
-        m.free = false
-    } else {
-        m.shots.truncate(m.goal + 1)
+    if m.pressed {
+        m.pressed = false
+        if m.strayed <= 0.02 {
+            // A tap: dive from here.
+            let (re, im) = m.point(m.pointed(input))
+            m.aim_re = move re
+            m.aim_im = move im
+            m.aim_level = m.level()
+            m.loose = true
+            m.free = false
+            m.leaving = false
+            m.veil = 1.0
+            m.rest = 0.0
+            m.drift = Cx {}
+            m.changed = true
+            return
+        }
     }
-    m.waiting = true
-    m.from = m.view
-    m.start(m.view.nearer(m.aim), false)
+    if m.free && m.drift.abs() > 0.02 {
+        // It keeps some of the hand's speed.
+        m.pan(m.drift.scale(dt))
+        m.drift = m.drift.scale(std.f64.exp(-GLIDE_DECAY * dt))
+        m.still = 0.0
+        m.changed = true
+    }
+}
+
+/// Carries the dive on, no faster than its tiles are ready.
+priv fn Mandelbrot.glide(mut m: Mandelbrot, dt: f64) {
+    if m.leaving {
+        m.veil -= dt / FADE
+        if m.veil > 0.0 { return }
+        let none: [u32; 1] = [0u32]
+        m.leaving = false
+        m.veil = 0.0
+        m.dive = (m.dive + 1) % DIVES.len()
+        m.take_dive()
+        m.re = fixed_shift(none, WHOLE_RE, 0, 4)
+        m.im = fixed_shift(none, WHOLE_IM, 0, 4)
+        m.zoom = WHOLE_ZOOM
+        m.speed = 0.0
+        m.rest = REST
+        m.changed = true
+        return
+    }
+    if m.veil < 1.0 {
+        if m.ready > 0.95 { m.veil = std.f64.min(1.0, m.veil + dt / FADE) }
+        return
+    }
+    if m.rest > 0.0 {
+        if m.ready > 0.95 { m.rest -= dt }
+        return
+    }
+    let at = m.place(m.aim_re, m.aim_im)
+    m.focus = at
+    let pace = std.f64.clamp((m.ready - 0.4) * 2.0, 0.0, 1.0)
+    m.speed += (pace - m.speed) * chase(2.5, dt)
+    if !m.loose && m.zoom > DIVE_DEPTH {
+        m.leaving = true
+        return
+    }
+    let by = DIVE * m.speed * dt
+    if by < 1e-7 { return }
+    // The aim drifts to the middle while everything else rushes past it.
+    m.dolly(by, at)
+    m.pan(at.scale(1.0 - std.f64.exp(-0.45 * m.speed * dt)))
+    m.changed = true
+}
+
+/// Whether there is something left to do with nobody touching anything.
+pub fn Mandelbrot.unsettled(m: Mandelbrot) -> bool {
+    m.ready < 1.0 || m.wants.len() > 0 || (m.free && (m.still <= STILL || m.drift.abs() > 0.02))
+}
+
+pub fn Mandelbrot.step(mut m: Mandelbrot, dt: f64, input: Input) {
+    m.time += dt
+    m.steer(dt, input)
+    if !m.free { m.glide(dt) }
+    if m.changed { m.arrange() }
 }
 
 /// Follows two points of the plane until both escape or `limit` steps pass. `unit` is the size
@@ -295,191 +626,26 @@ pub fn mandelbrot_pair(cr: [f64; 2], ci: [f64; 2], limit: u64, unit: f64) -> ([E
     let ends: [Escape; 2] = [Escape { out: false, count: 0.0, light: 0.0, away: 0.0 }, Escape { out: false, count: 0.0, light: 0.0, away: 0.0 }]
     for i in 0..2u64 {
         let (zx, zy, wx, wy) = (x.lane(i), y.lane(i), dx.lane(i), dy.lane(i))
-        let m2 = zx * zx + zy * zy
-        if (inside >> i.to_u32()) & 1u32 == 1u32 || m2 < BAIL { continue }
-        let r = std.f64.sqrt(m2)
-        let grown = std.f64.max(1e-300, std.f64.sqrt(wx * wx + wy * wy))
-        ends[i] = Escape {
-            out: true,
-            count: std.f64.max(0.0, smooth_count(n.lane(i), m2)),
-            // z / z' points straight away from the set.
-            light: relief((zx * wx + zy * wy) / (r * grown), (zy * wx - zx * wy) / (r * grown)),
-            away: r * quick_log2(m2) * 0.693_147_180_559_945_3 / (grown * unit),
-        }
+        if (inside >> i.to_u32()) & 1u32 == 1u32 || zx * zx + zy * zy < BAIL { continue }
+        ends[i] = escaped(n.lane(i), Cx { re: zx, im: zy }, Cx { re: wx * unit, im: wy * unit })
     }
     (ends, steps * 2)
 }
 
-priv fn limit_at(half: f64) -> u64 {
-    // Deeper views need longer orbits to tell the edge from the inside.
-    (600.0 + 130.0 * std.f64.max(0.0, std.f64.log2(1.35 / half))).to_u64()
-}
-
-/// The colors of four points in a row from `(re, im)`.
+/// The colors of four points.
 @inline
-pub fn mandelbrot_colors(palette: Palette, re: f64, im: f64, unit: f64, limit: u64) -> Rgb4 {
-    let (a, _) = mandelbrot_pair([re, re + unit], [im, im], limit, unit)
-    let (b, _) = mandelbrot_pair([re + 2.0 * unit, re + 3.0 * unit], [im, im], limit, unit)
-    let ends = [a[0], a[1], b[0], b[1]]
+pub fn mandelbrot_shade(palette: Palette, ends: [Escape; 4]) -> Rgb4 {
     let us: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     let lights: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
     let threads: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     for i in 0..4u64 {
         let e = ends[i]
         if !e.out { continue }
+        // Closer to the set than a pixel, color and slope are only noise; the thread is what is there.
+        let near = std.f64.max(0.0, 1.0 - e.away / 1.4)
         us[i] = std.f64.fract(std.f64.sqrt(e.count) * 0.0816).to_f32()
-        lights[i] = e.light.to_f32()
-        threads[i] = (0.72 * std.f64.max(0.0, 1.0 - e.away / 1.4)).to_f32()
+        lights[i] = (e.light + (1.0 - e.light) * near).to_f32()
+        threads[i] = (0.85 * near).to_f32()
     }
     palette.at4(std.simd.f32x4.from_array(us)).shine(std.simd.f32x4.from_array(lights), std.simd.f32x4.from_array(threads))
-}
-
-/// The point on the edge of the set nearest to `spot`, or `spot` itself if there is none close.
-priv fn Mandelbrot.edge_near(m: Mandelbrot, view: View, spot: Cx) -> Cx {
-    let unit = m.unit(view)
-    let limit = limit_at(view.half)
-    let ring: u64 = 0
-    while ring <= 64 {
-        let r = ring.to_f64()
-        let count = std.num.max(1u64, ring * 3)
-        for k in 0..count {
-            let turn = Cx.unit(std.f64.TAU * k.to_f64() / count.to_f64()).scale(r * unit)
-            let p = spot.add(turn)
-            let (ends, _) = mandelbrot_pair([p.re, p.re], [p.im, p.im], limit, unit)
-            if ends[0].out && ends[0].away < 1.2 { return p }
-        }
-        ring += 1 + ring / 6
-    }
-    spot
-}
-
-/// Takes in the picture just finished.
-priv fn Mandelbrot.take_in(mut m: Mandelbrot) {
-    if m.returning {
-        m.fade = 1e-6
-        return
-    }
-    if m.free {
-        let view = m.job.view
-        m.shots.retain { s => s.view.half != view.half || s.view.re != view.re || s.view.im != view.im }
-        m.shots.push(m.job)
-        m.rough = m.draft
-        return
-    }
-    m.shots.push(m.job)
-    if m.first {
-        m.first = false
-        return
-    }
-    if m.loose { m.aim = m.edge_near(m.job.view, m.aim) }
-    let arrived = m.goal + 2 == m.shots.len() && m.view.half == m.shots[m.goal].view.half
-    if m.waiting || arrived {
-        m.waiting = false
-        m.goal = m.shots.len() - 1
-        m.from = m.view
-    }
-}
-
-/// Moves the view toward the picture it is gliding to.
-priv fn Mandelbrot.glide(mut m: Mandelbrot, dt: f64) {
-    if m.shots.len() == 0 || m.waiting { return }
-    if m.rest > 0.0 {
-        m.rest -= dt
-        return
-    }
-    let to = m.shots[m.goal].view
-    if m.view.half <= to.half { return }
-    let ahead = m.goal + 1 < m.shots.len() || to.half * 0.5 < m.deepest
-    let far = std.f64.log2(m.view.half / to.half)
-    let pace = if ahead { 1.0 } else { std.f64.clamp(far * 1.5, 0.05, 1.0) }
-    m.speed += (pace - m.speed) * chase(2.0, dt)
-    let half = m.view.half * std.f64.exp2(-DIVE * m.speed * dt)
-    if half > to.half {
-        // The aim keeps its place on the canvas while everything else rushes past it.
-        let k = (half - to.half) / (m.from.half - to.half)
-        m.view = View { re: to.re + (m.from.re - to.re) * k, im: to.im + (m.from.im - to.im) * k, half }
-        return
-    }
-    m.view = to
-    m.from = to
-    let gone = m.goal
-    let kept: Vec<Shot> = []
-    for i in gone..m.shots.len() { kept.push(m.shots[i]) }
-    m.shots = move kept
-    m.goal = if m.shots.len() > 1 { 1u64 } else { 0u64 }
-}
-
-/// Chooses the next picture to make, if one is wanted.
-priv fn Mandelbrot.plan(mut m: Mandelbrot, dt: f64) {
-    if m.busy || m.fade > 0.0 || m.shots.len() == 0 { return }
-    let last = m.shots[m.shots.len() - 1].view
-    if m.free {
-        let moved = last.half != m.view.half || last.re != m.view.re || last.im != m.view.im
-        let resting = m.still > STILL
-        if moved || (resting && m.rough) { m.start(m.view, !resting) }
-        return
-    }
-    if last.half * 0.5 >= m.deepest {
-        if m.shots.len() <= m.goal + 1 { m.start(last.nearer(m.aim), false) }
-        return
-    }
-    if m.view.half > last.half { return }
-    m.fade -= dt
-    if m.fade > -REST { return }
-    m.fade = 0.0
-    m.returning = true
-    m.start(WHOLE, false)
-}
-
-/// Dissolves back to the whole set and sets the next dive.
-priv fn Mandelbrot.dissolve(mut m: Mandelbrot, dt: f64) {
-    if !m.returning || m.fade <= 0.0 { return }
-    m.fade += dt / DISSOLVE
-    if m.fade < 1.0 { return }
-    m.fade = 0.0
-    m.returning = false
-    m.shots = [m.job]
-    m.goal = 0
-    m.view = WHOLE
-    m.from = WHOLE
-    m.speed = 0.0
-    m.rest = REST
-    m.dive = (m.dive + 1) % DIVES.len()
-    m.aim = DIVES[m.dive].at
-    m.deepest = DIVES[m.dive].deepest
-    m.loose = false
-}
-
-/// The pictures to draw, widest first.
-pub fn Mandelbrot.layers(m: Mandelbrot) -> Vec<Layer> {
-    let out: Vec<Layer> = []
-    let shots: Vec<Shot> = [s for s in m.shots]
-    if m.free { shots.sort_by({ (a: Shot, b: Shot) -> std.Ordering => b.view.half.cmp(a.view.half) }) }
-    for s in shots {
-        let scale = s.view.half / m.view.half
-        // In a dive a deeper picture appears once it is not too small to look sharp.
-        let alpha = if m.free { 1.0 } else { ease((scale - 0.5) * 3.0) }
-        if alpha <= 0.0 || scale < 0.02 { continue }
-        let x = (s.view.re - m.view.re) / (2.0 * m.view.half)
-        let y = (m.view.im - s.view.im) / (2.0 * m.view.half)
-        // What an opaque picture covers completely need not be drawn.
-        if alpha >= 1.0 && m.half_w * (scale - 1.0) >= std.f64.abs(x) - 1e-9 && m.half_h * (scale - 1.0) >= std.f64.abs(y) - 1e-9 { out.clear() }
-        out.push(Layer { picture: s.id, scale, alpha, x, y })
-    }
-    if m.returning && m.fade > 0.0 {
-        out.push(Layer { picture: m.job.id, scale: 1.0, x: 0.0, y: 0.0, alpha: ease(m.fade) })
-    }
-    out
-}
-
-/// Whether there is still a picture to wait for or ask for with nobody touching anything.
-pub fn Mandelbrot.unsettled(m: Mandelbrot) -> bool { m.first || (m.free && (m.busy || m.rough)) }
-
-pub fn Mandelbrot.step(mut m: Mandelbrot, dt: f64, input: Input) {
-    m.steer(dt, input)
-    if !m.free {
-        m.glide(dt)
-        m.dissolve(dt)
-    }
-    m.plan(dt)
 }

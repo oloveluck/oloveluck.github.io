@@ -24,7 +24,7 @@ pub fn catalog() -> Vec<Entry> {
         },
         Entry {
             slug: "mandelbrot", title: "mandelbrot set", settle: 1,
-            about: "Start at zero and repeat z → z² + c. The dark body is every c that never escapes, and its edge has no end: each dive magnifies it up to a trillion times.",
+            about: "Start at zero and repeat z → z² + c. The dark body is every c that never escapes, and its edge has no end: the zoom has no bottom.",
             hint: "Scroll to zoom, drag to move, tap to dive. The corner is the Julia set there.",
         },
         Entry {

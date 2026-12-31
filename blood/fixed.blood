@@ -1,0 +1,134 @@
+/// Numbers with as many digits as a deep zoom needs: unsigned fixed point, a whole part and then
+/// 32 bits of fraction to each limb. Missing limbs are zero.
+namespace loveluck
+
+priv const LOW: u64 = 0xffff_ffff
+priv const LIMB: f64 = 4294967296.0
+
+@inline(always)
+priv fn limb(v: [u32], i: u64) -> u64 { if i < v.len() { v[i].to_u64() } else { 0 } }
+
+/// `a + b`, in `n` limbs.
+pub fn fixed_add(a: [u32], b: [u32], n: u64) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled<u32>(n, 0u32)
+    let carry: u64 = 0
+    let i = n
+    while i > 0 {
+        i -= 1
+        let sum = limb(a, i) + limb(b, i) + carry
+        out[i] = (sum & LOW).to_u32()
+        carry = sum >> 32
+    }
+    out
+}
+
+/// `a - b`, in `n` limbs. `b` must not be the larger.
+pub fn fixed_sub(a: [u32], b: [u32], n: u64) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled<u32>(n, 0u32)
+    let borrow: u64 = 0
+    let i = n
+    while i > 0 {
+        i -= 1
+        let rest = limb(a, i) + (LOW + 1) - limb(b, i) - borrow
+        out[i] = (rest & LOW).to_u32()
+        borrow = 1 - (rest >> 32)
+    }
+    out
+}
+
+pub fn fixed_less(a: [u32], b: [u32]) -> bool {
+    for i in 0..std.num.max(a.len(), b.len()) {
+        if limb(a, i) != limb(b, i) { return limb(a, i) < limb(b, i) }
+    }
+    false
+}
+
+/// `a * b` to `n` limbs.
+pub fn fixed_mul(a: [u32], b: [u32], n: u64, mut out: Vec<u32>) {
+    let lo: u64 = 0
+    let hi: u64 = 0
+    // One column more than is kept, for its carry.
+    let k = n + 1
+    while k > 0 {
+        k -= 1
+        let first = if k >= n { k + 1 - n } else { 0 }
+        for i in first..=std.num.min(k, n - 1) {
+            let p = a[i].to_u64() * b[k - i].to_u64()
+            lo += p & LOW
+            hi += p >> 32
+        }
+        if k < n { out[k] = (lo & LOW).to_u32() }
+        hi += lo >> 32
+        lo = hi & LOW
+        hi = hi >> 32
+    }
+}
+
+pub fn fixed_to_f64(v: [u32]) -> f64 {
+    let sum = 0.0
+    let i = std.num.min(v.len(), 5)
+    while i > 0 {
+        i -= 1
+        sum = sum / LIMB + v[i].to_f64()
+    }
+    sum
+}
+
+/// `a + x / 2^e`, or zero if that is negative, in at least `n` limbs.
+pub fn fixed_shift(a: [u32], x: f64, e: u64, n: u64) -> Vec<u32> {
+    let size = std.num.max(std.num.max(a.len(), n), e / 32 + 4)
+    let by: Vec<u32> = Vec.filled<u32>(size, 0u32)
+    let at = e / 32
+    let rest = std.f64.abs(x) * std.f64.exp2(-(e % 32).to_f64())
+    let whole = std.f64.floor(rest)
+    rest -= whole
+    let units = whole.to_u64()
+    by[at] = (units & LOW).to_u32()
+    if at > 0 { by[at - 1] = (units >> 32).to_u32() }
+    for i in at + 1..at + 4 {
+        rest *= LIMB
+        let part = std.f64.floor(rest)
+        by[i] = part.to_u32()
+        rest -= part
+    }
+    if x >= 0.0 { return fixed_add(a, by, size) }
+    if fixed_less(a, by) { return Vec.filled<u32>(size, 0u32) }
+    fixed_sub(a, by, size)
+}
+
+/// `(a - b) * 2^e`, or something enormous if that is too large to matter.
+pub fn fixed_gap(a: [u32], b: [u32], e: u64) -> f64 {
+    let n = std.num.max(a.len(), b.len())
+    let below = fixed_less(a, b)
+    let d = if below { fixed_sub(b, a, n) } else { fixed_sub(a, b, n) }
+    for i in 0..n {
+        if d[i] == 0u32 { continue }
+        let power = e.to_f64() - 32.0 * i.to_f64()
+        if power > 900.0 { return if below { -1e270 } else { 1e270 } }
+        let v = d[i].to_f64() + (limb(d, i + 1).to_f64() + limb(d, i + 2).to_f64() / LIMB) / LIMB
+        let size = v * std.f64.exp2(power)
+        return if below { -size } else { size }
+    }
+    0.0
+}
+
+/// `v` without its bits worth less than `4 / 2^level`.
+pub fn fixed_floor(v: [u32], level: u64) -> Vec<u32> {
+    let bits = level + 30
+    let n = (bits + 31) / 32
+    let out: Vec<u32> = [limb(v, i).to_u32() for i in 0..n]
+    let spare = n * 32 - bits
+    if spare > 0 { out[n - 1] = ((out[n - 1].to_u64() >> spare) << spare).to_u32() }
+    out
+}
+
+/// Whether two numbers of the same length are equal. Neighbours differ at the end.
+pub fn fixed_same(a: [u32], b: [u32]) -> bool {
+    if a.len() != b.len() { return false }
+    let i = a.len()
+    while i > 0 {
+        i -= 1
+        if a[i] != b[i] { return false }
+    }
+    true
+}
