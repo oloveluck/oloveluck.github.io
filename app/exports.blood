@@ -99,7 +99,7 @@ pub fn site_fill(job: [f64], w: u32, h: u32, samples: u32, first: u32, rows: u32
 
 /// Before the two coordinates of a tile's reference: the tile, then what `TileWork` holds, then
 /// which reference it is, how far to follow it and the limbs in each coordinate.
-priv const TILE_WORDS: u64 = 11
+priv const TILE_WORDS: u64 = 12
 
 /// Takes the next tile slot `slot` wants drawn. Returns the numbers written, or 0.
 @export("site_claim")
@@ -112,9 +112,9 @@ pub fn site_claim(handle: u64, slot: u32, mut out: [f64]) -> u32 {
     let n = job.re.len()
     if out.len() < TILE_WORDS + 2 * n { return 0u32 }
     let w = job.work
-    let head: [f64; 11] = [
+    let head: [f64; 12] = [
         job.id.to_f64(), w.level.to_f64(), w.limit.to_f64(), if w.deep { 1.0 } else { 0.0 }, w.x, w.y, w.aim_x, w.aim_y,
-        job.reference.to_f64(), job.steps.to_f64(), n.to_f64(),
+        job.reference.to_f64(), job.steps.to_f64(), n.to_f64(), w.afford.to_f64(),
     ]
     for k in 0..TILE_WORDS { out[k] = head[k] }
     for k in 0..n {
@@ -141,10 +141,10 @@ pub fn site_forget(reference: u64) -> bool { std.hot.try_box_drop<loveluck.Refer
 /// Draws a tile, and writes what `site_drawn` wants to know. Needs no other state.
 @export("site_draw")
 pub fn site_draw(reference: u64, tile: [f64], mut news: [f64], mut out: [u8]) -> u32 {
-    if tile.len() < TILE_WORDS || news.len() < 6 { return 0u32 }
+    if tile.len() < TILE_WORDS || news.len() < 5 { return 0u32 }
     let work = loveluck.TileWork {
         level: tile[1].to_u64(), limit: tile[2].to_u64(), deep: tile[3] == 1.0,
-        x: tile[4], y: tile[5], aim_x: tile[6], aim_y: tile[7],
+        x: tile[4], y: tile[5], aim_x: tile[6], aim_y: tile[7], afford: tile[11].to_u64(),
     }
     let learned = if work.deep {
         let .Some(r) = std.hot.try_box_take<loveluck.Reference>(reference) else { return 0u32 }
@@ -155,26 +155,25 @@ pub fn site_draw(reference: u64, tile: [f64], mut news: [f64], mut out: [u8]) ->
         let r = loveluck.Reference.none()
         loveluck.draw_tile(work, mut r, mut out)
     }
-    news[0] = learned.late.to_f64()
-    news[1] = learned.unsure.to_f64()
-    news[5] = learned.slow
-    news[2] = if learned.edge is .Some(_) { 1.0 } else { 0.0 }
+    news[0] = learned.unsure.to_f64()
+    news[1] = if learned.edge is .Some(_) { 1.0 } else { 0.0 }
     if learned.edge is .Some(p) {
-        news[3] = p.re
-        news[4] = p.im
+        news[2] = p.re
+        news[3] = p.im
     }
+    news[4] = learned.slow
     1u32
 }
 
 /// Tells slot `slot` that tile `id` is drawn.
 @export("site_drawn")
-pub fn site_drawn(handle: u64, slot: u32, id: u32, late: f64, unsure: f64, found: f64, x: f64, y: f64, slow: f64) {
+pub fn site_drawn(handle: u64, slot: u32, id: u32, unsure: f64, found: f64, x: f64, y: f64, slow: f64) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
     let i = slot.to_u64()
     if i >= s.model.stages.len() { return }
     let edge: Option<loveluck.Cx> = if found == 1.0 { .Some(loveluck.Cx { re: x, im: y }) } else { .None }
-    s.model.stages[i].done(id, loveluck.TileNews { late: late.to_u64(), unsure: unsure.to_u64(), slow, edge })
+    s.model.stages[i].done(id, loveluck.TileNews { unsure: unsure.to_u64(), slow, edge })
 }
 
 /// Zooms the page's piece by `octaves` about a point. Returns whether it has one.
