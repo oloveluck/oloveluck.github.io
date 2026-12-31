@@ -152,8 +152,13 @@ pub fn Model.resize(mut m: Model, width: f64, height: f64) {
     if !m.playing { m.still = true }
 }
 
-/// Where the pointer is, in points.
+/// Where the pointer is, in points. Both negative means it has left, which moves nothing.
 pub fn Model.point(mut m: Model, x: f64, y: f64) {
+    if x < 0.0 && y < 0.0 {
+        m.stirred = false
+        m.pointer_at = -1e9
+        return
+    }
     let nx = x / m.width * 2.0 - 1.0
     let ny = y / m.stage_height() * 2.0 - 1.0
     if m.input.held {
@@ -162,13 +167,19 @@ pub fn Model.point(mut m: Model, x: f64, y: f64) {
     }
     m.input.x = nx
     m.input.y = ny
-    m.stirred = x >= 0.0 || y >= 0.0
-    if !m.stirred { m.pointer_at = -1e9 }
+    m.stirred = true
 }
 
 /// Zooms by `octaves` about a point of the page. Returns whether the page is one that zooms.
+/// Zooming by nothing only puts the pointer there, without dragging anything along.
 pub fn Model.zoom(mut m: Model, octaves: f64, x: f64, y: f64) -> bool {
     if m.page is .Exhibit(_) {} else { return false }
+    if octaves == 0.0 {
+        m.input.x = x / m.width * 2.0 - 1.0
+        m.input.y = y / m.stage_height() * 2.0 - 1.0
+        m.stirred = true
+        return true
+    }
     m.point(x, y)
     m.wheel = std.f64.clamp(m.wheel + octaves, -6.0, 6.0)
     true

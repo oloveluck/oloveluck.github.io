@@ -94,3 +94,21 @@ test "a playing piece opens part way through, and a still one does not run ahead
     r.show("home", "")
     assert r.stages[0].time == 0.0
 }
+
+test "a pointer that leaves takes nothing with it, and zooming follows the pointer" {
+    let m = Model.new(900.0, 700.0, false)
+    m.show("lab/mandelbrot", "")
+    m.tick(0.0)
+    assert m.zoom(2.0, 675.0, 175.0)
+    m.point(-16.0, -16.0)
+    assert m.zoom(0.0, 675.0, 175.0)
+    let input = loveluck.Input { x: 0.5, y: -0.5, present: true }
+    let .Some(before) = m.stages[0].under(input) else { assert false; return }
+    for i in 1..120u64 { m.tick(i.to_f64() / 60.0) }
+    let .Some(after) = m.stages[0].under(input) else { assert false; return }
+    assert std.f64.abs(after.re - before.re) < 1e-9 && std.f64.abs(after.im - before.im) < 1e-9
+    // Putting a second finger down moves the held point without dragging the picture.
+    m.input.held = true
+    assert m.zoom(0.0, 100.0, 100.0)
+    assert m.input.dx == 0.0 && m.input.dy == 0.0
+}

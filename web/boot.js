@@ -370,7 +370,10 @@ function connect(blood, module, text) {
     const zoom = (octaves, x, y) => {
       const box = surface.getBoundingClientRect()
       const used = blood.site_zoom(handle, octaves, x - box.x, y - box.y)
-      if (used) wake()
+      if (used && octaves) {
+        wake()
+        blood.site_zoom(handle, 0, x - box.x, y - box.y) // waking it told it that the pointer left
+      }
       return used
     }
     surface.addEventListener('wheel', (event) => {
@@ -385,8 +388,16 @@ function connect(blood, module, text) {
       const [a, b] = [...fingers.values()]
       return Math.hypot(a.x - b.x, a.y - b.y)
     }
+    // Between one finger and two the point that is held jumps; the picture must not.
+    const settle = () => {
+      const all = [...fingers.values()]
+      if (all.length === 1) zoom(0, all[0].x, all[0].y)
+      if (all.length === 2) zoom(0, (all[0].x + all[1].x) / 2, (all[0].y + all[1].y) / 2)
+    }
     surface.addEventListener('pointerdown', (event) => {
-      if (event.pointerType === 'touch') fingers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      if (event.pointerType !== 'touch') return
+      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      if (fingers.size === 2) settle()
     }, true)
     surface.addEventListener('pointermove', (event) => {
       if (!fingers.has(event.pointerId)) return
@@ -396,7 +407,7 @@ function connect(blood, module, text) {
       const [a, b] = [...fingers.values()]
       if (zoom(Math.log2(spread() / Math.max(1, before)), (a.x + b.x) / 2, (a.y + b.y) / 2)) event.stopImmediatePropagation()
     }, true)
-    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, (event) => fingers.delete(event.pointerId), true)
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, (event) => fingers.delete(event.pointerId) && settle(), true)
   }
   // The host sleeps while nothing moves; any event it listens for starts it again.
   const wake = () => surface.dispatchEvent(new PointerEvent('pointerleave'))
