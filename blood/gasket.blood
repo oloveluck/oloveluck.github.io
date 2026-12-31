@@ -14,8 +14,8 @@ priv const MOST_FOLDS: u64 = 24
 priv const DRIFT: f64 = 0.16
 priv const COAST: f64 = 1.4
 
+@derive(Copy)
 pub struct Gasket {
-    pub size: Size
     /// The view as `(a z + b) / (conj(b) z + conj(a))`, after conjugating `z` if `flipped`.
     priv a: Cx
     priv b: Cx
@@ -24,12 +24,7 @@ pub struct Gasket {
     priv velocity: Cx
 }
 
-pub fn Gasket.new(width: f64, height: f64, density: f64) -> Gasket {
-    Gasket {
-        size: Size.fit(width, height, density, 760000.0).blocks(),
-        a: Cx { re: 1.0 }, b: Cx {}, flipped: false, heading: 0.9, velocity: Cx {},
-    }
-}
+pub fn Gasket.new() -> Gasket { Gasket { a: Cx { re: 1.0 }, b: Cx {}, flipped: false, heading: 0.9, velocity: Cx {} } }
 
 priv fn Cx.conj(z: Cx) -> Cx { Cx { re: z.re, im: -z.im } }
 
@@ -83,60 +78,49 @@ priv const FAMILY: [Rgb; 4] = [
     Rgb { r: 104.0, g: 150.0, b: 116.0 }, Rgb { r: 150.0, g: 122.0, b: 150.0 },
 ]
 
-pub fn Gasket.frame(mut g: Gasket, _t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
-    let n = g.size.count()
-    if out.len() < n * 4 { return 0 }
-    let short = std.num.min(g.size.w, g.size.h).to_f64()
-    let unit = 2.0 / (short * 0.94)
-    let half_w = 0.5 * g.size.w.to_f64()
-    let half_h = 0.5 * g.size.h.to_f64()
+/// The part of the canvas's shorter side that the disk fills.
+priv const DISK: f64 = 0.94
+
+/// `half_w` and `half_h` are half the canvas, in shorter sides of it.
+pub fn Gasket.step(mut g: Gasket, dt: f64, input: Input, half_w: f64, half_h: f64) {
     if input.held {
-        let by = Cx { re: -input.dx * half_w * unit, im: input.dy * half_h * unit }
-        if by.abs() > 0.0 || dt <= 1e-4 { g.travel(by) }
-        if dt > 1e-4 { g.velocity = g.velocity.add(by.scale(1.0 / dt).sub(g.velocity).scale(std.f64.min(1.0, 10.0 * dt))) }
+        let by = Cx { re: -input.dx * half_w * 2.0 / DISK, im: input.dy * half_h * 2.0 / DISK }
+        if by.abs() > 0.0 { g.travel(by) }
+        if dt > 1e-4 { g.velocity = g.velocity.add(by.scale(1.0 / dt).sub(g.velocity).scale(std.f64.min(1.0, 14.0 * dt))) }
         let fast = g.velocity.abs()
         if fast > 3.0 { g.velocity = g.velocity.scale(3.0 / fast) }
-    } else {
-        g.heading += 0.21 * dt
-        g.velocity = g.velocity.scale(std.f64.exp(-COAST * dt))
-        g.travel(g.velocity.add(Cx.unit(g.heading).scale(DRIFT)).scale(dt))
+        return
     }
-    let one = std.simd.f32x4.splat(1.0)
-    let zero = std.simd.f32x4.splat(0.0)
-    let (ar, ai) = (std.simd.f32x4.splat(g.a.re.to_f32()), std.simd.f32x4.splat(g.a.im.to_f32()))
-    let (br, bi) = (std.simd.f32x4.splat(g.b.re.to_f32()), std.simd.f32x4.splat(g.b.im.to_f32()))
-    let up: f64 = if g.flipped { -1.0 } else { 1.0 }
-    let across = std.simd.f32x4.from_array([0.0, unit.to_f32(), (2.0 * unit).to_f32(), (3.0 * unit).to_f32()])
-    let glow = 1.0 / (short * 0.032)
-    let blank = std.simd.u32x4.splat(DARK.pack())
-    for quad in 0..n / 4 {
-        let i = quad * 4
-        let left = ((i % g.size.w).to_f64() + 0.5 - half_w) * unit
-        let high = (half_h - 0.5 - (i / g.size.w).to_f64()) * unit
-        let nearest = std.f64.max(0.0, std.f64.max(left, -left - 3.0 * unit))
-        if nearest * nearest + high * high > (1.0 + 2.0 * unit) * (1.0 + 2.0 * unit) {
-            blank.store(mut out, i * 4)
-            continue
-        }
-        let zr = std.simd.f32x4.splat(left.to_f32()) + across
-        let zi = std.simd.f32x4.splat((high * up).to_f32())
-        // Through the view. The bottom of the fraction is conj(b) z + conj(a).
-        let tr = ar * zr - ai * zi + br
-        let ti = ar * zi + ai * zr + bi
-        let ur = br * zr + bi * zi + ar
-        let ui = br * zi - bi * zr - ai
-        let stretch = one / (ur * ur + ui * ui)
-        let x = (tr * ur + ti * ui) * stretch
-        let y = (ti * ur - tr * ui) * stretch
-        let (fx, fy, grown) = fold(x, y, stretch)
-        let px = splat4(left) + across
-        let rim = (one - (px * px + splat4(high * high)).sqrt()) * splat4(1.0 / unit)
-        let color = Rgb4.select(zero < rim, inside(fx, fy, grown * splat4(unit), splat4(glow)), Rgb4.splat(DARK))
-        // The unit circle itself.
-        let line = std.simd.f32x4.max(zero, std.simd.f32x4.min(one, splat4(1.5) - rim.abs())) * splat4(0.6)
-        color.mix(Rgb4 { r: splat4(150.0), g: splat4(178.0), b: splat4(190.0) }, line).pack().store(mut out, i * 4)
-    }
-    n * 4
+    g.heading += 0.21 * dt
+    g.velocity = g.velocity.scale(std.f64.exp(-COAST * dt))
+    g.travel(g.velocity.add(Cx.unit(g.heading).scale(DRIFT)).scale(dt))
+}
+
+pub fn Gasket.job(g: Gasket) -> Job {
+    Job { kind: JOB_GASKET, nums: [g.a.re, g.a.im, g.b.re, g.b.im, if g.flipped { -1.0 } else { 1.0 }, 0.0, 0.0, 0.0, 0.0] }
+}
+
+/// The colors of four points seen through the view in `nums`. `unit` is the size of a pixel.
+@inline
+pub fn gasket_colors(nums: [f64; 9], px: simd<f32, 4>, py: simd<f32, 4>, unit: f64, glow: f64) -> Rgb4 {
+    let one = splat4(1.0)
+    let zero = splat4(0.0)
+    let r2 = px * px + py * py
+    if (r2 < splat4((1.0 + 2.0 * unit) * (1.0 + 2.0 * unit))).bitmask() == 0u32 { return Rgb4.splat(DARK) }
+    let (ar, ai, br, bi) = (splat4(nums[0]), splat4(nums[1]), splat4(nums[2]), splat4(nums[3]))
+    let zi = py * splat4(nums[4])
+    // Through the view. The bottom of the fraction is conj(b) z + conj(a).
+    let tr = ar * px - ai * zi + br
+    let ti = ar * zi + ai * px + bi
+    let ur = br * px + bi * zi + ar
+    let ui = br * zi - bi * px - ai
+    let stretch = one / (ur * ur + ui * ui)
+    let (fx, fy, grown) = fold((tr * ur + ti * ui) * stretch, (ti * ur - tr * ui) * stretch, stretch)
+    let rim = (one - r2.sqrt()) * splat4(1.0 / unit)
+    let color = Rgb4.select(zero < rim, inside(fx, fy, grown * splat4(unit), splat4(glow)), Rgb4.splat(DARK))
+    // The unit circle itself.
+    let line = std.simd.f32x4.max(zero, std.simd.f32x4.min(one, splat4(1.5) - rim.abs())) * splat4(0.6)
+    color.mix(Rgb4 { r: splat4(150.0), g: splat4(178.0), b: splat4(190.0) }, line)
 }
 
 /// Reflects those of four points that lie in one mirror, and says whether any did.

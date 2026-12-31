@@ -19,8 +19,8 @@ pub fn Size.blocks(s: Size) -> Size {
     Size { w: std.num.max(16u64, s.w / 16 * 16), h: std.num.max(16u64, s.h / 16 * 16) }
 }
 
-/// Where a finished picture goes on the canvas: its magnification, the offset of its center
-/// in pixels, and how opaque it is. The browser draws them in order.
+/// Where a finished picture goes on the canvas: its magnification, the offset of its center in
+/// shorter sides of the canvas, and how opaque it is. The browser draws them in order.
 @derive(Copy)
 pub struct Layer { pub picture: u32, pub scale: f64, pub x: f64, pub y: f64, pub alpha: f64 }
 
@@ -90,27 +90,6 @@ pub fn relief(nx: f64, ny: f64) -> f64 {
 
 priv const THREAD: Rgb = Rgb { r: 236.0, g: 216.0, b: 178.0 }
 
-/// `color` under `light`, turning to a pale thread as `thread` goes from 0 to 1.
-@inline
-pub fn lit(color: u32, light: f64, thread: f64) -> u32 {
-    let base = Rgb {
-        r: std.f64.min(255.0, (color & 0xff).to_f64() * light),
-        g: std.f64.min(255.0, ((color >> 8) & 0xff).to_f64() * light),
-        b: std.f64.min(255.0, ((color >> 16) & 0xff).to_f64() * light),
-    }
-    base.mix(THREAD, thread).pack()
-}
-
-/// Folds `next` into the average of the `k` samples before it.
-@inline
-pub fn average(acc: u32, next: u32, k: u32) -> u32 {
-    let half = (k + 1) / 2
-    let r = ((acc & 0xff) * k + (next & 0xff) + half) / (k + 1)
-    let g = (((acc >> 8) & 0xff) * k + ((next >> 8) & 0xff) + half) / (k + 1)
-    let b = (((acc >> 16) & 0xff) * k + ((next >> 16) & 0xff) + half) / (k + 1)
-    0xff00_0000u32 | (b << 16) | (g << 8) | r
-}
-
 /// Where in its pixel the `k`th sample falls, from -0.5 to 0.5: evenly spread however many
 /// are taken, starting from the center.
 pub fn jitter(k: u64) -> Cx {
@@ -128,42 +107,6 @@ pub fn hue(c: f64, s: f64) -> Rgb {
         b: 134.0 + 40.0 * (c * -0.490_261 + s * 0.871_576),
     }
 }
-
-/// Notices when frames keep coming late, and has a moving picture drawn in alternate rows
-/// until they stop. Every return to whole pictures that fails doubles the wait for the next.
-/// A picture at rest is always drawn whole.
-@derive(Copy)
-pub struct Pace {
-    priv late: u64 = 0
-    priv odd: u64 = 0
-    priv thin: bool = false
-    priv part: bool = false
-    priv good: u64 = 0
-    priv wait: u64 = 120
-}
-
-pub fn Pace.next(mut p: Pace, dt: f64, moving: bool) {
-    let slow = dt > 0.021
-    if p.thin {
-        p.good = if slow { p.good.saturating_sub(4) } else { p.good + 1 }
-        if p.good > p.wait {
-            p.thin = false
-            p.late = 0
-            p.wait = std.num.min(p.wait * 2, 7200u64)
-        }
-    } else {
-        p.late = if slow { p.late + 2 } else { p.late.saturating_sub(1) }
-        if p.late > 20 {
-            p.thin = true
-            p.good = 0
-        }
-    }
-    p.odd = 1 - p.odd
-    p.part = moving && p.thin
-}
-
-@inline
-pub fn Pace.skips(p: Pace, row: u64) -> bool { p.part && row % 2 == p.odd }
 
 /// Four colors at once, each channel from 0 to 255.
 @derive(Copy)
@@ -215,6 +158,12 @@ pub fn Rgb4.select(m: simd<bool, 4>, t: Rgb4, f: Rgb4) -> Rgb4 {
     }
 }
 
+@inline(always)
+pub fn Rgb4.add(a: Rgb4, b: Rgb4) -> Rgb4 { Rgb4 { r: a.r + b.r, g: a.g + b.g, b: a.b + b.b } }
+
+@inline(always)
+pub fn Rgb4.scale(a: Rgb4, k: f64) -> Rgb4 { let f = splat4(k); Rgb4 { r: a.r * f, g: a.g * f, b: a.b * f } }
+
 /// The four colors as pixels. Channels must already be from 0 to 255.
 @inline(always)
 pub fn Rgb4.pack(c: Rgb4) -> simd<u32, 4> {
@@ -248,7 +197,12 @@ pub fn Palette.at4(p: Palette, u: simd<f32, 4>) -> Rgb4 {
 /// `lit` for four colors, whose slopes face `lean` further left and up than right and down.
 @inline(always)
 pub fn Rgb4.lit(c: Rgb4, lean: simd<f32, 4>, thread: simd<f32, 4>) -> Rgb4 {
-    let light = splat4(0.42) + std.simd.f32x4.max(splat4(0.0), lean * splat4(0.82 * 0.6 / 1.95) + splat4(0.82 * 1.1 / 1.95))
+    c.shine(splat4(0.42) + std.simd.f32x4.max(splat4(0.0), lean * splat4(0.82 * 0.6 / 1.95) + splat4(0.82 * 1.1 / 1.95)), thread)
+}
+
+/// Four colors under `light`, turning to pale threads as `thread` goes from 0 to 1.
+@inline(always)
+pub fn Rgb4.shine(c: Rgb4, light: simd<f32, 4>, thread: simd<f32, 4>) -> Rgb4 {
     let most = splat4(255.0)
     let base = Rgb4 {
         r: std.simd.f32x4.min(most, c.r * light), g: std.simd.f32x4.min(most, c.g * light), b: std.simd.f32x4.min(most, c.b * light),

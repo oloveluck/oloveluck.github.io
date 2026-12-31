@@ -49,6 +49,12 @@ priv fn link(m: Model, mut v: ui.View<Msg>, key: str, text: str, color: u32, siz
 
 /// How much a stroke is dimmed so the words over it stay readable.
 priv fn veil(m: Model, p: ui.canvas.Pt) -> f32 {
+    if m.page is .Exhibit(_) && !m.narrow() {
+        // Fades out toward the caption in the corner.
+        let right = std.f64.max(0.0, p.x.to_f64() - 440.0)
+        let above = std.f64.max(0.0, m.height - 175.0 - p.y.to_f64())
+        return (0.12 + 0.88 * loveluck.ease(std.f64.sqrt(right * right + above * above) / 110.0)).to_f32()
+    }
     if m.page != Page.Home { return 1.0 }
     let x = (p.x.to_f64() - m.width / 2.0) / 300.0
     let y = (p.y.to_f64() - m.height / 2.0) / 170.0
@@ -58,7 +64,7 @@ priv fn veil(m: Model, p: ui.canvas.Pt) -> f32 {
 /// A running piece: strokes on canvases, or a slot the browser fills with its pixels.
 priv fn stage(m: Model, mut v: ui.View<Msg>, at: u64) {
     let s = m.stages[at]
-    if s.grid is .Some(_) {
+    if s.painted || s.grid is .Some(_) {
         v.surface("pixels", at.to_u32(), pt(s.width), pt(s.height))
         return
     }
@@ -195,7 +201,8 @@ priv fn paragraph(m: Model, mut v: ui.View<Msg>, key: str, text: str, color: u32
 }
 
 priv fn plate(m: Model, mut v: ui.View<Msg>) -> ui.StyleId {
-    let alpha: f32 = if m.narrow() { 0.0 } else { 0.72 }
+    let lines = m.stages.len() > 0 && !m.stages[0].painted && m.stages[0].grid.is_none()
+    let alpha: f32 = if m.narrow() || lines { 0.0 } else { 0.72 }
     v.style(ui.Style { bg: .Some(ui.Color.from_rgb(GROUND, alpha)), radius: 4.0 })
 }
 

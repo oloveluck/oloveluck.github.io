@@ -47,13 +47,14 @@ pub fn draw_chain(terms: [Term], turns: f64, q: Quat, circle: Ink, arm: Ink, mut
         scene.finish(circle)
         center = center.add(term.coeff.mul(Cx.unit(term.freq * std.f64.TAU * turns)))
     }
+    // One path for each rod: a longer path would be drawn as a curve through its points.
     let joint = Cx { re: 0.0, im: 0.0 }
-    scene.point(lift(q, joint))
     for term in terms {
+        scene.point(lift(q, joint))
         joint = joint.add(term.coeff.mul(Cx.unit(term.freq * std.f64.TAU * turns)))
         scene.point(lift(q, joint))
+        scene.finish(arm)
     }
-    scene.finish(arm)
 }
 
 /// Extends `trail` with the pen's path up to time `t`, subdividing slow frames.

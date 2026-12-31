@@ -70,17 +70,54 @@ pub fn site_pixels(handle: u64, slot: u32, mut out: [u8]) -> u32 {
     n.to_u32()
 }
 
-/// The picture that `site_pixels` last filled for slot `slot`.
-@export("site_picture")
-pub fn site_picture(handle: u64, slot: u32) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+/// The picture slot `slot` wants, as `job_words` lays it out. Returns the numbers written: 0 if it
+/// wants none, and 1 if it is not made by jobs at all.
+@export("site_job")
+pub fn site_job(handle: u64, slot: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 1u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     let i = slot.to_u64()
-    if i < s.model.stages.len() { s.model.stages[i].picture() } else { 0u32 }
+    if i >= s.model.stages.len() || !s.model.stages[i].painted || out.len() < JOB_WORDS { return 1u32 }
+    let .Some(job) = s.model.stages[i].job() else { return 0u32 }
+    out[0] = job.kind.to_f64()
+    out[1] = job.picture.to_f64()
+    out[2] = job.serial.to_f64()
+    out[3] = if job.draft { 1.0 } else { 0.0 }
+    for k in 0..9u64 { out[4 + k] = job.nums[k] }
+    JOB_WORDS.to_u32()
+}
+
+/// Kind, picture, serial and whether a draft will do, then the job's nine numbers.
+priv const JOB_WORDS: u64 = 13
+
+/// Draws some rows of a job's picture. Needs no state, so any copy of this module can do it.
+@export("site_fill")
+pub fn site_fill(job: [f64], w: u32, h: u32, samples: u32, first: u32, rows: u32, mut out: [u8]) -> u32 {
+    if job.len() < JOB_WORDS { return 0u32 }
+    let nums: [f64; 9] = [job[4], job[5], job[6], job[7], job[8], job[9], job[10], job[11], job[12]]
+    let work = loveluck.Job { kind: job[0].to_u64(), nums }
+    if work.fill(w.to_u64(), h.to_u64(), samples.to_u64(), first.to_u64(), rows.to_u64(), mut out) { 1u32 } else { 0u32 }
+}
+
+/// Tells slot `slot` that its picture `serial` is finished.
+@export("site_done")
+pub fn site_done(handle: u64, slot: u32, serial: f64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let i = slot.to_u64()
+    if i < s.model.stages.len() { s.model.stages[i].done(serial.to_u64()) }
+}
+
+/// Zooms the page's piece by `octaves` about a point. Returns whether it has one.
+@export("site_zoom")
+pub fn site_zoom(handle: u64, octaves: f64, x: f64, y: f64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.zoom(octaves, x, y) { 1u32 } else { 0u32 }
 }
 
 /// How to lay out slot `slot`'s pictures, as five numbers each: which picture, its scale, its
-/// center's offset across and down in pixels, and its opacity. Returns how many there are.
+/// center's offset across and down in shorter sides of the canvas, and its opacity. Returns how many there are.
 @export("site_layers")
 pub fn site_layers(handle: u64, slot: u32, mut out: [f32]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }

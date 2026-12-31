@@ -2,7 +2,7 @@
 /// density draws the fern. Density decays every frame, so it can bend in the wind.
 namespace loveluck
 
-priv const DEPOSITS: u64 = 60000
+priv const DEPOSITS: u64 = 90000
 priv const DECAY: f64 = 0.965
 
 pub struct Fern {
@@ -12,6 +12,8 @@ pub struct Fern {
     priv seed: u64
     priv p: Cx
     priv wind: f64
+    /// How much of each point is left after a frame.
+    priv keep: f64
 }
 
 pub fn Fern.new(width: f64, height: f64, density: f64) -> Fern {
@@ -28,6 +30,7 @@ pub fn Fern.new(width: f64, height: f64, density: f64) -> Fern {
         seed: 0x5eed_5eed_5eed,
         p: Cx { re: 0.0, im: 0.0 },
         wind: 0.0,
+        keep: DECAY,
     }
 }
 
@@ -37,8 +40,13 @@ priv fn next_seed(seed: u64) -> u64 { seed * 6364136223846793005 + 1442695040888
 pub fn Fern.frame(mut f: Fern, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
     let n = f.size.count()
     if out.len() < n * 4 { return 0 }
+    let before = f.wind
     let blow = if input.present { input.x * 0.075 } else { 0.0 }
-    f.wind += (blow - f.wind) * chase(2.5, dt)
+    f.wind += (blow - f.wind) * chase(5.0, dt)
+    // Points left where the frond no longer is would smear, so the faster it swings the
+    // sooner they go.
+    let swing = std.f64.min(1.0, std.f64.abs(f.wind - before) / std.f64.max(dt, 1e-3) * 14.0)
+    f.keep += (DECAY - 0.2 * swing - f.keep) * (if swing > 0.02 { 0.6 } else { 0.06 })
     // The frond map turns a little each time it repeats, so small angles swing the tip widest.
     let theta = -0.047 - f.wind + 0.014 * std.f64.sin(0.6 * t) + 0.006 * std.f64.sin(1.7 * t)
     let fa = 0.851 * std.f64.cos(theta)
@@ -48,7 +56,7 @@ pub fn Fern.frame(mut f: Fern, t: f64, dt: f64, input: Input, mut out: [u8]) -> 
     let scale = std.f64.min(h * 0.86 / 10.0, w * 0.9 / 6.0)
     let left = w / 2.0
     let ground = h * 0.95
-    for i in 0..n { f.density[i] = f.density[i] * DECAY.to_f32() }
+    for i in 0..n { f.density[i] = f.density[i] * f.keep.to_f32() }
     let x = f.p.re
     let y = f.p.im
     for _ in 0..DEPOSITS {
@@ -79,7 +87,7 @@ pub fn Fern.frame(mut f: Fern, t: f64, dt: f64, input: Input, mut out: [u8]) -> 
     }
     f.p = Cx { re: x, im: y }
     // Bigger pictures spread the same points thinner; scale the exposure to match.
-    let exposure = scale * scale / 900.0
+    let exposure = scale * scale / 900.0 * (1.0 - f.keep) / (1.0 - DECAY)
     let blank = DARK.pack()
     for i in 0..n {
         let d = f.density[i].to_f64()

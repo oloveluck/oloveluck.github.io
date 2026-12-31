@@ -53,6 +53,10 @@ pub struct Model {
     pub input: loveluck.Input = loveluck.Input {}
     pub pressed: bool = false
     pub pointer_at: f64 = -1e9
+    /// The piece has yet to hear that it was let go of.
+    pub let_up: bool = false
+    /// Doublings still to zoom in, spent smoothly.
+    pub wheel: f64 = 0.0
     /// The pointer moved since the last tick.
     pub stirred: bool = false
     pub now: f64 = -1.0
@@ -101,7 +105,7 @@ pub fn Model.lay_out(mut m: Model) {
             m.open_stage(slug, m.width, m.stage_height(), settle)
             if slug == "mandelbrot" {
                 let (w, h) = m.inset_size()
-                m.open_stage("julia inset", w, h, 10)
+                m.open_stage("julia", w, h, 1)
             }
         }
         .Lab => {
@@ -159,6 +163,14 @@ pub fn Model.point(mut m: Model, x: f64, y: f64) {
     if !m.stirred { m.pointer_at = -1e9 }
 }
 
+/// Zooms by `octaves` about a point of the page. Returns whether the page is one that zooms.
+pub fn Model.zoom(mut m: Model, octaves: f64, x: f64, y: f64) -> bool {
+    if m.page is .Exhibit(_) {} else { return false }
+    m.point(x, y)
+    m.wheel = std.f64.clamp(m.wheel + octaves, -6.0, 6.0)
+    true
+}
+
 priv fn Model.pointed(m: Model) -> bool { m.stirred || m.now - m.pointer_at < POINTER_STALE_S }
 
 /// Keeps the small Julia set on the point under the pointer, even while the dive is paused.
@@ -167,7 +179,6 @@ priv fn Model.guide(mut m: Model, dt: f64, input: loveluck.Input) {
     let .Some(c) = m.stages[0].under(input) else { return }
     m.stages[1].follow(c)
     if m.playing || input.present { m.stages[1].step(dt, loveluck.Input {}) }
-    else if m.stages[1].left > 0 { m.stages[1].settle() }
 }
 
 pub fn Model.tick(mut m: Model, now: f64) {
@@ -187,8 +198,13 @@ pub fn Model.tick(mut m: Model, now: f64) {
         return
     }
     if m.stages.len() == 0 { return }
-    let input = loveluck.Input { present: m.pointed(), held: m.input.held || m.pressed, ..m.input }
-    if m.playing {
+    let part = if std.f64.abs(m.wheel) < 0.002 { m.wheel } else { m.wheel * loveluck.chase(16.0, dt) }
+    m.wheel -= part
+    let held = m.input.held || m.pressed
+    let input = loveluck.Input { present: m.pointed(), held, wheel: part, ..m.input }
+    // A paused piece still answers a hand.
+    if m.playing || held || part != 0.0 || m.let_up || m.stages[0].unsettled() {
+        m.let_up = held
         m.stages[0].step(dt, input)
         m.pressed = false
         m.input.dx = 0.0
@@ -208,7 +224,8 @@ pub fn Model.moving(m: Model) -> bool {
         return !m.still && m.hovered is .Some(_)
     }
     if m.playing || (m.still && m.stages[0].left > 0) { return true }
-    m.stages.len() > 1 && (m.pointed() || m.stages[1].left > 0)
+    if m.input.held || m.pressed || m.let_up || m.wheel != 0.0 || m.stages[0].unsettled() { return true }
+    m.stages.len() > 1 && m.pointed()
 }
 
 pub fn place_path(m: Model, p: Place) -> str {

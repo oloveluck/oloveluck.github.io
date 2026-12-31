@@ -20,6 +20,8 @@ pub struct Input {
     pub dy: f64 = 0.0
     /// A button or finger is down.
     pub held: bool = false
+    /// How far to zoom in during this frame, in doublings.
+    pub wheel: f64 = 0.0
     /// The pointer moved recently, so `x` and `y` mean something.
     pub present: bool = false
 }

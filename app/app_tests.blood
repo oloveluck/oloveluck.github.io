@@ -54,24 +54,34 @@ test "the small Julia set follows the pointer even while the dive is paused" {
     for i in 0..3u64 { m.tick(i.to_f64() / 60.0) }
     let _ = on(mut m, Msg.Pause, ui.Cmds.new<Msg>())
     m.tick(20.0)
-    m.stages[1].fresh = 0
+    let .Some(before) = m.stages[1].job() else { assert false; return }
     m.point(300.0, 200.0)
     assert m.moving()
     m.tick(40.0)
     m.tick(40.02)
-    assert m.stages[1].fresh > 0
-    // Left alone, it comes to rest.
-    m.tick(60.0)
-    assert !m.moving() || m.stages[1].left > 0
+    let .Some(after) = m.stages[1].job() else { assert false; return }
+    assert after.nums[0] != before.nums[0]
 }
 
 test "resizing a paused piece draws it again" {
     let m = Model.new(900.0, 700.0, false)
-    m.show("lab/julia", "")
+    m.show("lab/fern", "")
     m.tick(0.0)
     let _ = on(mut m, Msg.Pause, ui.Cmds.new<Msg>())
     m.resize(700.0, 500.0)
     assert m.moving()
     m.tick(0.1)
     assert m.stages[0].fresh > 0
+}
+
+test "scrolling zooms a piece, smoothly, and nothing else" {
+    let m = Model.new(900.0, 700.0, false)
+    m.show("lab/julia", "")
+    m.tick(0.0)
+    assert m.zoom(1.0, 450.0, 350.0)
+    for i in 1..90u64 { m.tick(i.to_f64() / 60.0) }
+    let .Some(job) = m.stages[0].job() else { assert false; return }
+    assert std.f64.abs(job.nums[2] - 2.0) < 1e-6 && m.wheel == 0.0
+    m.show("opinion", "text")
+    assert !m.zoom(1.0, 1.0, 1.0)
 }

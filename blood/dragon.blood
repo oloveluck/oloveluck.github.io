@@ -5,7 +5,7 @@ namespace loveluck
 
 priv const FOLDS: u64 = 11
 priv const FEWER_FOLDS: u64 = 9
-priv const OPENING: f64 = 1.05
+priv const OPENING: f64 = 0.8
 priv const REST_OPEN: f64 = 6.0
 priv const UNCURL: f64 = 14.0
 priv const RIGHT_ANGLE: f64 = 1.570_796_326_794_896_6
@@ -19,12 +19,14 @@ pub struct Dragon {
     priv folds: u64
     /// How far a pointer has uncurled it: 1 is a dragon, 0 nearly a line.
     priv curl: f64
+    /// Creases opened so far, the last perhaps in part.
+    priv opened: f64
     priv corners: Vec<Cx>
 }
 
 pub fn Dragon.new(width: f64, height: f64) -> Dragon {
     let folds = if std.f64.min(width, height) < 320.0 { FEWER_FOLDS } else { FOLDS }
-    Dragon { scene: Scene.new(), width, height, folds, curl: 1.0, corners: [] }
+    Dragon { scene: Scene.new(), width, height, folds, curl: 1.0, opened: 0.0, corners: [] }
 }
 
 /// The corners of a strip with `folds` creases of each depth opened to `turn(depth)`, starting
@@ -47,26 +49,29 @@ pub fn strip(turns: [f64], heading: f64, mut out: Vec<Cx>) {
     }
 }
 
-/// How open the strip is at `t`: creases opened, the angle of the one opening now, and the
-/// curl of them all.
-priv fn Dragon.pose(d: Dragon, t: f64) -> (u64, f64, f64) {
+/// How many creases are open at `t`, and the curl of them all.
+priv fn Dragon.pose(d: Dragon, t: f64) -> (f64, f64) {
     let opening = OPENING * d.folds.to_f64()
     let whole = 2.0 * opening + REST_OPEN * 2.0 + UNCURL
     let u = std.f64.rem_euclid(t, whole)
     let shut = if u > whole - opening { whole - u } else { u }
-    if shut < opening {
-        let k = std.f64.floor(shut / OPENING)
-        return (k.to_u64(), ease(shut / OPENING - k), 1.0)
-    }
+    if shut < opening { return (shut / OPENING, 1.0) }
     let v = (u - opening - REST_OPEN) / UNCURL
     let curl = if v > 0.0 && v < 1.0 { 0.5 + 0.5 * std.f64.cos(std.f64.TAU * v) } else { 1.0 }
-    (d.folds, 0.0, curl)
+    (d.folds.to_f64(), curl)
 }
 
 pub fn Dragon.frame(mut d: Dragon, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
-    let (done, part, curl) = d.pose(t)
-    let goal = if input.present && done == d.folds { std.f64.clamp(0.5 + 0.62 * input.x, 0.0, 1.0) } else { curl }
-    d.curl += (goal - d.curl) * chase(if input.present { 3.0 } else { 6.0 }, dt)
+    let (due, curl) = d.pose(t)
+    // Under the pointer it opens fully at once, then curls as the pointer moves across.
+    let want = if input.present { d.folds.to_f64() } else { due }
+    let most = dt * (if input.present { 9.0 } else { 2.0 / OPENING })
+    d.opened += std.f64.clamp(want - d.opened, -most, most)
+    let whole = std.f64.min(d.folds.to_f64(), std.f64.floor(d.opened + 1e-9))
+    let done = whole.to_u64()
+    let part = ease(d.opened - whole)
+    let goal = if input.present { std.f64.clamp(0.5 + 0.62 * input.x, 0.0, 1.0) } else { curl }
+    d.curl += (goal - d.curl) * chase(if input.present { 9.0 } else { 4.0 }, dt)
     let open = RIGHT_ANGLE * (0.22 + 0.78 * d.curl)
     let turns: Vec<f64> = []
     // Each half-turn swings the whole curve, so turn the other way to hold it steady.

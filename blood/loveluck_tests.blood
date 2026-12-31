@@ -106,30 +106,74 @@ test "the quick logarithm is close to the real one" {
     }
 }
 
+priv fn covered(m: Mandelbrot) -> bool {
+    for l in m.layers() {
+        if l.alpha >= 1.0 && m.half_w * (l.scale - 1.0) + 1e-6 >= std.f64.abs(l.x) && m.half_h * (l.scale - 1.0) + 1e-6 >= std.f64.abs(l.y) { return true }
+    }
+    false
+}
+
 test "a dive goes deeper, stays covered, and answers a tap" {
-    let m = Mandelbrot.new(160.0, 120.0, 1.0)
-    let out: Vec<u8> = Vec.filled<u8>(1048576, 0u8)
+    let m = Mandelbrot.new(160.0, 120.0)
+    assert m.layers().len() == 0
     let start = m.view.half
     for i in 0..900u64 {
         let tap = i == 500 || i == 501
-        let input = Input { x: 0.2, y: -0.1, held: i == 500, present: tap }
-        let _ = m.frame(i.to_f64() * DT, DT, input, mut out.view_of_mut())
-        let layers = m.layers()
-        assert layers.len() > 0
-        // Something opaque always reaches every edge.
-        let covered = false
-        for l in layers {
-            let half_w = 0.5 * m.size.w.to_f64()
-            let half_h = 0.5 * m.size.h.to_f64()
-            if l.alpha >= 1.0 && half_w * l.scale - std.f64.abs(l.x) > half_w - 0.01 && half_h * l.scale - std.f64.abs(l.y) > half_h - 0.01 { covered = true }
-        }
-        assert covered
+        m.step(DT, Input { x: 0.2, y: -0.1, held: i == 500, present: tap })
+        // Pictures take a while, and a stale answer is ignored.
+        m.done(12345678)
+        if i % 20 == 5 { m.done(m.serial) }
+        if i > 6 { assert covered(m) }
     }
-    assert m.view.half < start * 0.1
+    assert m.view.half < start * 0.1 && !m.free
+}
+
+test "a hand on the Mandelbrot set moves it exactly, and a tap dives again" {
+    let m = Mandelbrot.new(160.0, 120.0)
+    m.done(m.serial)
+    // Zooming keeps the point under the pointer where it is.
+    let input = Input { x: 0.5, y: -0.25, present: true }
+    let spot = m.under(input)
+    for _ in 0..10 { m.step(DT, Input { wheel: 0.2, ..input }) }
+    let after = m.under(input)
+    assert near(after.re, spot.re, 1e-9) && near(after.im, spot.im, 1e-9) && near(m.view.half, 1.35 / 4.0, 1e-9)
+    // So does dragging, for the point that was grabbed.
+    m.step(DT, Input { held: true, ..input })
+    m.step(DT, Input { x: 0.3, y: 0.15, dx: -0.2, dy: 0.4, held: true, present: true })
+    let carried = m.under(Input { x: 0.3, y: 0.15, present: true })
+    assert near(carried.re, spot.re, 1e-9) && near(carried.im, spot.im, 1e-9)
+    m.step(DT, Input {})
+    // Left alone it is still, finishes one good picture, and wants no more.
+    let held = m.view
+    for _ in 0..60 {
+        m.step(DT, Input {})
+        m.done(m.serial)
+    }
+    assert m.view.half == held.half && m.view.re == held.re && !m.unsettled() && covered(m)
+    m.step(DT, Input { held: true, present: true })
+    m.step(DT, Input { present: true })
+    assert !m.free && m.waiting
+}
+
+test "a job's rows can be drawn apart, and nonsense is refused" {
+    let jobs = [
+        Julia.new().job(), Newton.new().job(), Gasket.new().job(), Mobius.new().job(),
+        Mandelbrot.new(64.0, 48.0).job() ?? Julia.new().job(),
+    ]
+    for job in jobs {
+        let whole: Vec<u8> = Vec.filled<u8>(64 * 48 * 4, 0u8)
+        let part: Vec<u8> = Vec.filled<u8>(64 * 16 * 4, 0u8)
+        assert job.fill(64, 48, 2, 0, 48, mut whole.view_of_mut())
+        assert job.fill(64, 48, 2, 16, 16, mut part.view_of_mut())
+        for i in 0..part.len() { assert part[i] == whole[64 * 16 * 4 + i] }
+        for i in 0..64 * 48u64 { assert whole[i * 4 + 3] == 255u8 }
+        assert !job.fill(64, 48, 1, 40, 16, mut part.view_of_mut())
+        assert !job.fill(62, 48, 1, 0, 4, mut part.view_of_mut())
+    }
 }
 
 test "travelling the gasket keeps its map a rigid motion" {
-    let g = Gasket.new(160.0, 120.0, 1.0)
+    let g = Gasket.new()
     for i in 0..3000u64 { g.travel(Cx.unit(i.to_f64() * 0.01).scale(0.05)) }
     assert g.a.abs() < 4.0
     assert near(g.a.abs() * g.a.abs() - g.b.abs() * g.b.abs(), 1.0, 1e-9)
@@ -152,32 +196,6 @@ test "the dragon visits each corner at most twice" {
     }
 }
 
-test "late frames thin a moving picture, and a resting one ends up whole" {
-    let slow = 0.05
-    for name in ["julia", "newton"] {
-        let .Some(piece) = Piece.open(name, 160.0, 120.0, 1.0) else { assert false; return }
-        let out: Vec<u8> = Vec.filled<u8>(160 * 120 * 4, 0u8)
-        // The pointer holds still, so the picture comes to rest and stops being redrawn.
-        let rested = false
-        for i in 0..400u64 {
-            let (next, n) = (move piece).frame(i.to_f64() * 1e-4, slow, Input { x: 0.3, y: 0.2, present: true }, mut out.view_of_mut())
-            piece = move next
-            if n == 0 { rested = true }
-        }
-        assert rested
-        let size = piece.raster() ?? Size { w: 0, h: 0 }
-        for i in 0..size.count() { assert out[i * 4 + 3] == 255u8 }
-    }
-    let pace = Pace {}
-    for _ in 0..20 { pace.next(0.05, true) }
-    assert pace.skips(0) != pace.skips(1)
-    pace.next(0.05, false)
-    assert !pace.skips(0) && !pace.skips(1)
-    // Once frames come on time again, so do whole pictures.
-    for _ in 0..200 { pace.next(0.016, true) }
-    assert !pace.skips(0) && !pace.skips(1)
-}
-
 test "every piece opens, fills a frame, and refuses a short buffer" {
     let names: Vec<str> = [e.slug.clone() for e in catalog()]
     assert names.len() == 13
@@ -185,6 +203,11 @@ test "every piece opens, fills a frame, and refuses a short buffer" {
     let short: Vec<u8> = Vec.filled<u8>(16, 0u8)
     for name in names {
         let .Some(piece) = Piece.open(name, 160.0, 120.0, 1.0) else { assert false; return }
+        if piece.painted() {
+            for i in 0..4u64 { piece = (move piece).step(i.to_f64() * DT, DT, Input { x: 0.2, present: true }, 160.0, 120.0) }
+            assert piece.job() is .Some(_)
+            continue
+        }
         let drawn: u64 = 0
         for i in 0..4u64 {
             let (next, n) = (move piece).frame(i.to_f64() * DT, DT, Input { x: 0.2, present: true }, mut out.view_of_mut())
@@ -200,20 +223,20 @@ test "every piece opens, fills a frame, and refuses a short buffer" {
 }
 
 test "a told Julia set starts at its point, follows it, and comes to rest" {
-    let j = Julia.within(144.0, 104.0, 2.0, 30000.0)
-    assert j.size.count() <= 32000
-    let out: Vec<u8> = Vec.filled<u8>(j.size.count() * 4, 0u8)
+    let j = Julia.new()
     j.follow(Cx { re: -0.12, im: 0.75 })
-    let _ = j.frame(0.0, DT, Input { x: 0.9, y: 0.9, present: true }, mut out.view_of_mut())
+    j.step(DT, Input { x: 0.9, y: 0.9, present: true })
     assert near(j.c.re, -0.12, 1e-12) && near(j.c.im, 0.75, 1e-12)
     j.follow(Cx { re: 0.3, im: 0.0 })
-    let last: u64 = 1
-    for i in 0..200u64 { last = j.frame(i.to_f64() * DT, DT, Input {}, mut out.view_of_mut()) }
-    assert near(j.c.re, 0.3, 1e-3) && near(j.c.im, 0.0, 1e-3) && last == 0
+    for _ in 0..200 { j.step(DT, Input {}) }
+    assert near(j.c.re, 0.3, 1e-3) && near(j.c.im, 0.0, 1e-3)
+    let rested = j.c
+    j.step(DT, Input {})
+    assert j.c.re == rested.re && j.c.im == rested.im
 }
 
 test "the Mandelbrot set knows which point is under the pointer" {
-    let m = Mandelbrot.new(160.0, 120.0, 1.0)
+    let m = Mandelbrot.new(160.0, 120.0)
     let mid = m.under(Input { x: 0.8, y: 0.8 })
     assert mid.re == m.view.re && mid.im == m.view.im
     let up = m.under(Input { x: 0.0, y: -1.0, present: true })

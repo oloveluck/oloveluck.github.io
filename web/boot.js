@@ -1,7 +1,10 @@
 // Starts the Blood app. The interface is `app/`, drawn by Blood's own browser host (host.js and
 // its siblings, copied from the Blood release). A wasm module cannot reach the page by itself, so
 // this file hands it the page's name and text, follows the links it reports, and puts the pixels
-// of the lab's fractals under its canvas.
+// of the lab's fractals under its canvas. Workers draw those pixels, each with its own copy of the
+// module (painter.js).
+
+import { fill } from '/painter.js'
 
 const old = location.hash.match(/^#\/(opinions|lab)(?:\/([\w-]+))?/) // the first site's addresses
 if (old) location.replace(`/${old[1]}/${old[2] ? `${old[2]}/` : ''}`)
@@ -9,6 +12,13 @@ if (old) location.replace(`/${old[1]}/${old[2] ? `${old[2]}/` : ''}`)
 const MOST_LAYERS = 8
 const PORTAL_BYTES = 64
 const PATH_BYTES = 2048
+const JOB_WORDS = 13
+const MANDELBROT = 5 // the kind of job whose pictures are kept
+const MOVING_MS = 13 // aim for a moving picture to take this long
+const DRAFT_MS = 45
+const REST_MS = 120 // a picture that has not changed for this long gets finished properly
+const MOST_PIXELS = 4.2e6
+const MOST_KEPT_PIXELS = 2.8e6 // for a piece that keeps several pictures
 const surface = document.getElementById('surface')
 const page = document.body.dataset.page
 const source = document.querySelector('link[type="text/markdown"]')?.getAttribute('href')
@@ -27,13 +37,106 @@ function characterWidth() {
   return ink.measureText('0').width / 100
 }
 
+// Runs pictures over every processor, a band of rows at a time, the most urgent picture first.
+function painters(module) {
+  const idle = []
+  const runs = []
+  let hands = 0
+
+  const next = () => {
+    while (idle.length) {
+      const run = runs.find((run) => run.at < run.height)
+      if (!run) return
+      const rows = Math.min(run.rows, run.height - run.at)
+      idle.pop()({ run, first: run.at, rows })
+      run.at += rows
+    }
+  }
+  const finish = (run, first, pixels) => {
+    if (run.dead) return
+    run.ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), run.width), 0, first)
+    run.drawn += pixels.byteLength / 4 / run.width
+    if (run.drawn < run.height) return
+    runs.splice(runs.indexOf(run), 1)
+    run.done(performance.now() - run.began)
+  }
+  const hire = () => {
+    const worker = new Worker('/painter.js', { type: 'module' })
+    let task = null
+    const take = (given) => {
+      task = given
+      const { job, width, height, samples } = task.run
+      worker.postMessage({ job, width, height, samples, first: task.first, rows: task.rows })
+    }
+    worker.onmessage = ({ data }) => {
+      const { run, first } = task
+      task = null
+      idle.push(take)
+      next()
+      finish(run, first, data)
+    }
+    worker.onerror = (event) => {
+      event.preventDefault()
+      hands--
+      worker.terminate()
+      const spot = idle.indexOf(take)
+      if (spot >= 0) idle.splice(spot, 1)
+      if (hands === 0) idle.push(alone())
+      if (task) idle.pop()?.(task)
+      next()
+    }
+    worker.postMessage(module)
+    hands++
+    idle.push(take)
+  }
+  // Without workers the page draws for itself, between other things.
+  const alone = () => {
+    const { exports: blood } = new WebAssembly.Instance(module)
+    const take = ({ run, first, rows }) =>
+      setTimeout(() => {
+        const pixels = fill(blood, { ...run, first, rows })
+        idle.push(take)
+        next()
+        finish(run, first, pixels)
+      })
+    return take
+  }
+  try {
+    const most = Math.min(8, Math.max(2, (navigator.hardwareConcurrency || 4) - 1))
+    for (let i = 0; i < most; i++) hire()
+  } catch {
+    if (!hands) idle.push(alone())
+  }
+
+  return {
+    // `canvas` is drawn on as bands arrive. Give a small number for `rank` to go first.
+    start(canvas, job, width, height, samples, rank, done) {
+      if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
+      const rows = Math.max(4, Math.min(Math.ceil(height / (Math.max(1, hands) * 4)), Math.ceil(90000 / width / samples)))
+      const run = { ctx: canvas.getContext('2d'), job, width, height, samples, rank, rows, done, at: 0, drawn: 0, began: performance.now(), dead: false }
+      runs.push(run)
+      runs.sort((a, b) => a.rank - b.rank)
+      next()
+      return run
+    },
+    stop(run) {
+      if (!run || run.dead) return
+      run.dead = true
+      const at = runs.indexOf(run)
+      if (at >= 0) runs.splice(at, 1)
+    },
+  }
+}
+
 // The host starts the module itself, so its exports are wrapped as they are handed over.
-function connect(blood, text) {
+function connect(blood, module, text) {
   const exports = { ...blood }
   const slots = new Map()
   let path = 0
   let portals = 0
   let layers = 0
+  let order = 0
+  let pool = null
 
   const give = (string) => {
     const bytes = utf8.encode(string)
@@ -42,54 +145,200 @@ function connect(blood, text) {
     return [at, bytes.length]
   }
 
-  const paint = (handle, id, x, y, w, h, clip, frame) => {
-    let slot = slots.get(id)
-    const grid = BigInt.asUintN(64, blood.site_grid(handle, id))
-    if (!grid) return
-    const width = Number(grid >> 32n)
-    const height = Number(grid & 0xffffffffn)
-    if (!slot || slot.canvas.width !== width || slot.canvas.height !== height) {
-      if (slot) {
-        slot.canvas.remove()
-        blood.blood_free(slot.at, slot.bytes)
-      }
-      const canvas = Object.assign(document.createElement('canvas'), { width, height })
-      const bytes = width * height * 4
-      slot = { canvas, bytes, at: blood.blood_alloc(bytes, 16) >>> 0, ctx: canvas.getContext('2d'), pictures: [] }
-      slots.set(id, slot)
-      // Later slots lie over earlier ones, and all of them under the host's own canvases.
-      const below = Math.max(...[...slots.keys()].filter((key) => key < id))
-      if (slots.has(below)) slots.get(below).canvas.after(canvas)
-      else surface.prepend(canvas)
+  // The size nearest `pixels` in all with the canvas's shape, in steps coarse enough not to flicker.
+  const sized = (slot, pixels, most) => {
+    const full = slot.w * slot.h * devicePixelRatio ** 2
+    const top = Math.min(0, Math.log2(most / full))
+    const raw = Math.min(top, Math.log2(Math.max(1.2e5, pixels) / full))
+    if (slot.level === undefined || Math.abs(raw - slot.level) > 0.6 || slot.level > top) slot.level = raw
+    return dimensions(slot, slot.level)
+  }
+  const dimensions = (slot, level) => {
+    const scale = devicePixelRatio * 2 ** (level / 2)
+    return [Math.max(16, Math.round((slot.w * scale) / 4) * 4), Math.max(16, Math.round(slot.h * scale))]
+  }
+  const fullSize = (slot, most) => dimensions(slot, Math.min(0, Math.log2(most / (slot.w * slot.h * devicePixelRatio ** 2))))
+  const clock = (slot, run, ms) => {
+    const each = ms / (run.width * run.height * run.samples)
+    slot.each += (each - slot.each) * 0.3
+  }
+
+  // A picture that follows its numbers: quick while they change, then once more at its best.
+  const follow = (slot) => {
+    if (slot.run && !slot.run.best) return
+    const now = performance.now()
+    const resting = now - slot.changed > REST_MS
+    if (slot.run) {
+      if (slot.job.join() === slot.run.job.join()) return
+      pool.stop(slot.run)
+      slot.run = null
     }
-    const [cx, cy, cw, ch] = clip
-    const inset = [cy - y, x + w - cx - cw, y + h - cy - ch, cx - x].map((v) => `${Math.max(0, v)}px`)
-    slot.canvas.style.cssText = `width:${w}px;height:${h}px;transform:translate(${x}px,${y}px);clip-path:inset(${inset.join(' ')})`
-    const n = blood.site_pixels(handle, id, slot.at, slot.bytes) >>> 0
-    const picture = n && new ImageData(new Uint8ClampedArray(blood.memory.buffer, slot.at, n), width, height)
-    const count = blood.site_layers(handle, id, layers, 5 * MOST_LAYERS) >>> 0
-    if (!count) {
-      if (n) slot.ctx.putImageData(picture, 0, 0)
+    const same = slot.shown === slot.job.join()
+    if (same && slot.best) return
+    if (same && !resting) {
+      clearTimeout(slot.later)
+      slot.later = setTimeout(() => follow(slot), REST_MS + 10)
       return
     }
-    if (!n && !frame && slot.laid) return // a pointer event between frames moves none of them
-    slot.laid = true
-    // A piece that makes several pictures keeps each on a canvas of its own and lays them out.
-    if (n) {
-      const key = blood.site_picture(handle, id)
-      slot.pictures[key] ??= Object.assign(document.createElement('canvas'), { width, height })
-      slot.pictures[key].getContext('2d').putImageData(picture, 0, 0)
-    }
-    slot.ctx.imageSmoothingQuality = 'medium'
+    const best = same && resting
+    const [width, height] = best ? fullSize(slot, MOST_PIXELS) : sized(slot, MOVING_MS / slot.each, MOST_PIXELS)
+    slot.back ??= document.createElement('canvas')
+    const run = pool.start(slot.back, slot.job, width, height, best ? 4 : 1, best ? 2 : 0, (ms) => {
+      clock(slot, run, ms)
+      slot.run = null
+      slot.shown = run.job.join()
+      slot.best = best
+      const { canvas } = slot
+      if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
+      slot.ctx.drawImage(slot.back, 0, 0)
+      follow(slot)
+    })
+    slot.run = run
+    run.best = best
+  }
+
+  // Lays out the pictures of a piece that keeps several.
+  const compose = (handle, id, slot) => {
+    const count = blood.site_layers(handle, id, layers, 5 * MOST_LAYERS) >>> 0
+    if (!count) return
+    const { canvas, ctx } = slot
+    const [width, height] = fullSize(slot, slot.room)
+    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
+    const short = Math.min(width, height)
     const list = new Float32Array(blood.memory.buffer, layers, 5 * count)
+    const drawn = list.join()
+    if (slot.drawn === drawn && !slot.renewed) return
+    slot.drawn = drawn
+    slot.renewed = false
+    ctx.imageSmoothingQuality = 'medium'
+    ctx.globalAlpha = 1
+    if (list[1] < 1) ctx.clearRect(0, 0, width, height)
     for (let i = 0; i < count; i++) {
       const [key, scale, dx, dy, alpha] = list.subarray(5 * i, 5 * i + 5)
       if (!slot.pictures[key]) continue
-      slot.ctx.globalAlpha = alpha
-      slot.ctx.drawImage(slot.pictures[key], width / 2 + dx - (width * scale) / 2, height / 2 + dy - (height * scale) / 2, width * scale, height * scale)
+      ctx.globalAlpha = alpha
+      ctx.drawImage(slot.pictures[key], width / 2 + dx * short - (width * scale) / 2, height / 2 + dy * short - (height * scale) / 2, width * scale, height * scale)
     }
-    slot.ctx.globalAlpha = 1
+    ctx.globalAlpha = 1
   }
+
+  // Makes the pictures such a piece asks for, one at a time.
+  const develop = (handle, id, slot, asked) => {
+    const serial = asked ? slot.job[2] : 0
+    if (slot.run && slot.run.serial !== serial) {
+      pool.stop(slot.run)
+      slot.run = null
+    }
+    if (!asked || slot.run || slot.finished === serial) return
+    const draft = slot.job[3] === 1
+    const [width, height] = draft ? dimensions(slot, Math.min(Math.log2(slot.room / (slot.w * slot.h * devicePixelRatio ** 2)), 0, Math.log2(Math.max(1.5e5, DRAFT_MS / slot.each) / (slot.w * slot.h * devicePixelRatio ** 2)))) : fullSize(slot, slot.room)
+    const picture = document.createElement('canvas')
+    const run = pool.start(picture, slot.job, width, height, draft ? 1 : 2, 1, (ms) => {
+      clock(slot, run, ms)
+      slot.run = null
+      slot.finished = serial
+      slot.pictures[run.job[1]] = picture
+      slot.renewed = true
+      blood.site_done(handle, id, serial)
+      compose(handle, id, slot)
+    })
+    run.serial = serial
+    slot.run = run
+  }
+
+  const drop = (slot) => {
+    pool.stop(slot.run)
+    clearTimeout(slot.later)
+    slot.canvas.remove()
+    if (slot.at) blood.blood_free(slot.at, slot.bytes)
+  }
+
+  // Later slots lie over earlier ones, and all of them under the host's own canvases.
+  const place = (id, canvas) => {
+    const below = Math.max(...[...slots.keys()].filter((key) => key < id))
+    if (slots.has(below)) slots.get(below).canvas.after(canvas)
+    else surface.prepend(canvas)
+  }
+
+  const paint = (handle, id, x, y, w, h, clip) => {
+    let slot = slots.get(id)
+    const asked = blood.site_job(handle, id, order, JOB_WORDS) >>> 0
+    const painted = asked !== 1
+    const grid = BigInt.asUintN(64, blood.site_grid(handle, id))
+    if (!painted && !grid) return
+    if (slot && (slot.w !== w || slot.h !== h || slot.grid !== grid || slot.dpr !== devicePixelRatio)) {
+      drop(slot)
+      slots.delete(id)
+      slot = null
+    }
+    if (!slot) {
+      const canvas = document.createElement('canvas')
+      slot = { canvas, ctx: canvas.getContext('2d'), w, h, grid, dpr: devicePixelRatio, pictures: [], each: 2e-5, room: MOST_KEPT_PIXELS }
+      if (!painted) {
+        Object.assign(canvas, { width: Number(grid >> 32n), height: Number(grid & 0xffffffffn) })
+        slot.bytes = canvas.width * canvas.height * 4
+        slot.at = blood.blood_alloc(slot.bytes, 16) >>> 0
+      }
+      place(id, canvas)
+      slots.set(id, slot)
+    }
+    const [cx, cy, cw, ch] = clip
+    const inset = [cy - y, x + w - cx - cw, y + h - cy - ch, cx - x].map((v) => `${Math.max(0, v)}px`)
+    const style = `width:${w}px;height:${h}px;transform:translate(${x}px,${y}px);clip-path:inset(${inset.join(' ')})`
+    if (slot.style !== style) slot.canvas.style.cssText = slot.style = style
+    if (!painted) {
+      const n = blood.site_pixels(handle, id, slot.at, slot.bytes) >>> 0
+      if (n) slot.ctx.putImageData(new ImageData(new Uint8ClampedArray(blood.memory.buffer, slot.at, n), slot.canvas.width), 0, 0)
+      return
+    }
+    if (asked) {
+      const job = new Float64Array(blood.memory.buffer, order, JOB_WORDS).slice()
+      if (!slot.job || job.some((v, i) => v !== slot.job[i])) {
+        slot.job = job
+        slot.changed = performance.now()
+      }
+    }
+    if (slot.job?.[0] === MANDELBROT) {
+      develop(handle, id, slot, asked > 0)
+      compose(handle, id, slot)
+    } else follow(slot)
+  }
+
+  // Scrolling and pinching zoom, which the host has no event for.
+  const listen = (handle) => {
+    const zoom = (octaves, x, y) => {
+      const box = surface.getBoundingClientRect()
+      const used = blood.site_zoom(handle, octaves, x - box.x, y - box.y)
+      if (used) wake()
+      return used
+    }
+    surface.addEventListener('wheel', (event) => {
+      const pixels = event.deltaY * [1, 24, 600][event.deltaMode]
+      const rate = event.ctrlKey ? 0.012 : 0.0035 // a trackpad's pinch comes as small steps with ctrl
+      if (!zoom(Math.max(-1, Math.min(1, -pixels * rate)), event.clientX, event.clientY)) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }, { passive: false, capture: true })
+    const fingers = new Map()
+    const spread = () => {
+      const [a, b] = [...fingers.values()]
+      return Math.hypot(a.x - b.x, a.y - b.y)
+    }
+    surface.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'touch') fingers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    }, true)
+    surface.addEventListener('pointermove', (event) => {
+      if (!fingers.has(event.pointerId)) return
+      const before = fingers.size === 2 && spread()
+      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      if (fingers.size !== 2) return
+      const [a, b] = [...fingers.values()]
+      if (zoom(Math.log2(spread() / Math.max(1, before)), (a.x + b.x) / 2, (a.y + b.y) / 2)) event.stopImmediatePropagation()
+    }, true)
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, (event) => fingers.delete(event.pointerId), true)
+  }
+  // The host sleeps while nothing moves; any event it listens for starts it again.
+  const wake = () => surface.dispatchEvent(new PointerEvent('pointerleave'))
 
   exports.open_surface = (...args) => {
     const handle = blood.open_surface(...args)
@@ -98,6 +347,11 @@ function connect(blood, text) {
     path = blood.blood_alloc(PATH_BYTES, 16) >>> 0
     portals = blood.blood_alloc(PORTAL_BYTES * 16, 16) >>> 0
     layers = blood.blood_alloc(20 * MOST_LAYERS, 16) >>> 0
+    order = blood.blood_alloc(8 * JOB_WORDS, 16) >>> 0
+    if (page.startsWith('lab')) {
+      pool = painters(module)
+      listen(handle)
+    }
     blood.site_show(handle, ...name, ...body, devicePixelRatio, characterWidth())
     return handle
   }
@@ -112,7 +366,7 @@ function connect(blood, text) {
       const [x, y, w, h, , , , , ...clip] = new Float32Array(blood.memory.buffer, at + 8, 12)
       if (!(flags & 1)) continue
       shown.add(id)
-      paint(handle, id, x, y, w, h, clip, args[1] === 0)
+      paint(handle, id, x, y, w, h, clip)
     }
     for (const [id, { canvas }] of slots) canvas.hidden = !shown.has(id)
     const n = blood.site_leaving(handle, path, PATH_BYTES) >>> 0
@@ -129,7 +383,7 @@ if (!old) {
   WebAssembly.instantiate = async (bytes, imports) => {
     WebAssembly.instantiate = instantiate
     const { module, instance } = await instantiate.call(WebAssembly, bytes, imports)
-    return { module, instance: { exports: connect(instance.exports, text) } }
+    return { module, instance: { exports: connect(instance.exports, module, text) } }
   }
   surface.hidden = false
   // The words under the canvas stay for screen readers; the keyboard goes to the app's controls.

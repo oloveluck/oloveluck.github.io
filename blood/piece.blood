@@ -27,35 +27,72 @@ pub fn Piece.open(name: str, width: f64, height: f64, density: f64) -> Option<Pi
         "epicycles" => .Some(Piece.Epicycles(Epicycles.new(w, h))),
         "fern" => .Some(Piece.Fern(Fern.new(w, h, density))),
         "flame" => .Some(Piece.Flame(Flame.new(w, h, density))),
-        "gasket" => .Some(Piece.Gasket(Gasket.new(w, h, density))),
+        "gasket" => .Some(Piece.Gasket(Gasket.new())),
         "hopf" => .Some(Piece.Hopf(Hopf.new(w, h))),
-        "julia" => .Some(Piece.Julia(Julia.new(w, h, density))),
-        // A small one, to lie over the Mandelbrot set.
-        "julia inset" => .Some(Piece.Julia(Julia.within(w, h, density, 110000.0))),
+        "julia" => .Some(Piece.Julia(Julia.new())),
         "knot" => .Some(Piece.Knot(Knot.new(w, h))),
         "lorenz" => .Some(Piece.Lorenz(Lorenz.new(w, h))),
-        "mandelbrot" => .Some(Piece.Mandelbrot(Mandelbrot.new(w, h, density))),
-        "mobius" => .Some(Piece.Mobius(Mobius.new(w, h, density))),
-        "newton" => .Some(Piece.Newton(Newton.new(w, h, density))),
+        "mandelbrot" => .Some(Piece.Mandelbrot(Mandelbrot.new(w, h))),
+        "mobius" => .Some(Piece.Mobius(Mobius.new())),
+        "newton" => .Some(Piece.Newton(Newton.new())),
         _ => .None,
     }
 }
 
-/// The pixel grid of a piece that paints pixels; None for one that draws lines.
+/// The pixel grid of a piece that paints its own pixels.
 pub fn Piece.raster(p: Piece) -> Option<Size> {
+    match p { .Fern(x) => .Some(x.size), .Flame(x) => .Some(x.size), _ => .None }
+}
+
+/// Whether the piece is a picture made by jobs.
+pub fn Piece.painted(p: Piece) -> bool {
+    match p { .Gasket(_) | .Julia(_) | .Mandelbrot(_) | .Mobius(_) | .Newton(_) => true, _ => false }
+}
+
+/// The picture the piece wants next, if any.
+pub fn Piece.job(p: Piece) -> Option<Job> {
     match p {
-        .Fern(x) => .Some(x.size),
-        .Flame(x) => .Some(x.size),
-        .Gasket(x) => .Some(x.size),
-        .Julia(x) => .Some(x.size),
-        .Mandelbrot(x) => .Some(x.size),
-        .Mobius(x) => .Some(x.size),
-        .Newton(x) => .Some(x.size),
-        .Clover(_) | .Dragon(_) | .Epicycles(_) | .Hopf(_) | .Knot(_) | .Lorenz(_) => .None,
+        .Gasket(x) => .Some(x.job()),
+        .Julia(x) => .Some(x.job()),
+        .Mandelbrot(x) => x.job(),
+        .Mobius(x) => .Some(x.job()),
+        .Newton(x) => .Some(x.job()),
+        _ => .None,
     }
 }
 
-/// Advances the piece to `t` and writes its frame to `out`. Returns the piece and the bytes written.
+/// Advances a piece made by jobs. `width` and `height` are its canvas in points.
+pub fn Piece.step(move p: Piece, t: f64, dt: f64, input: Input, width: f64, height: f64) -> Piece {
+    let short = std.f64.min(width, height)
+    let (half_w, half_h) = (0.5 * width / short, 0.5 * height / short)
+    match move p {
+        .Gasket(x) => { x.step(dt, input, half_w, half_h); Piece.Gasket(move x) }
+        .Julia(x) => { x.step(dt, input); Piece.Julia(move x) }
+        .Mandelbrot(x) => { x.step(dt, input); Piece.Mandelbrot(move x) }
+        .Mobius(x) => { x.step(t, dt, input, half_w, half_h); Piece.Mobius(move x) }
+        .Newton(x) => { x.step(t, dt, input); Piece.Newton(move x) }
+        other => move other,
+    }
+}
+
+/// Tells the piece that its picture `serial` is finished.
+pub fn Piece.done(move p: Piece, serial: u64) -> Piece {
+    match move p {
+        .Mandelbrot(x) => { x.done(serial); Piece.Mandelbrot(move x) }
+        other => move other,
+    }
+}
+
+/// Whether the piece has something left to do with nobody touching it and its clock stopped.
+pub fn Piece.unsettled(p: Piece) -> bool { match p { .Mandelbrot(x) => x.unsettled(), _ => false } }
+
+/// Whether zooming simply magnifies the piece's lines.
+pub fn Piece.magnifies(p: Piece) -> bool {
+    match p { .Clover(_) | .Dragon(_) | .Hopf(_) | .Knot(_) | .Lorenz(_) => true, _ => false }
+}
+
+/// Advances a piece that draws for itself to `t` and writes its frame to `out`. Returns the piece
+/// and the bytes written.
 pub fn Piece.frame(move p: Piece, t: f64, dt: f64, input: Input, mut out: [u8]) -> (Piece, u64) {
     match move p {
         .Clover(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Clover(move x), n) }
@@ -63,14 +100,10 @@ pub fn Piece.frame(move p: Piece, t: f64, dt: f64, input: Input, mut out: [u8]) 
         .Epicycles(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Epicycles(move x), n) }
         .Fern(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Fern(move x), n) }
         .Flame(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Flame(move x), n) }
-        .Gasket(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Gasket(move x), n) }
         .Hopf(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Hopf(move x), n) }
-        .Julia(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Julia(move x), n) }
         .Knot(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Knot(move x), n) }
         .Lorenz(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Lorenz(move x), n) }
-        .Mandelbrot(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Mandelbrot(move x), n) }
-        .Mobius(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Mobius(move x), n) }
-        .Newton(x) => { let n = x.frame(t, dt, input, mut out); (Piece.Newton(move x), n) }
+        other => (move other, 0),
     }
 }
 
@@ -78,11 +111,6 @@ pub fn Piece.frame(move p: Piece, t: f64, dt: f64, input: Input, mut out: [u8]) 
 /// is all there is to see.
 pub fn Piece.layers(p: Piece) -> Vec<Layer> {
     match p { .Mandelbrot(x) => x.layers(), _ => [] }
-}
-
-/// The picture that the last frame's pixels belong to.
-pub fn Piece.picture(p: Piece) -> u32 {
-    match p { .Mandelbrot(x) => x.picture, _ => 0u32 }
 }
 
 /// The `c` of the plane under the pointer, for a piece that shows that plane.

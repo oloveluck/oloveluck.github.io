@@ -8,27 +8,11 @@ priv const STAGES: f64 = 4.0
 priv const STAGE_SECONDS: f64 = 8.0
 /// Squared distance from a root that counts as arrived. Any closer and `f32` rounding shows.
 priv const CLOSE: f64 = 1e-5
-priv const NEWTON_SAMPLES: u64 = 8
 
-pub struct Newton {
-    pub size: Size
-    priv c: Cx
-    priv angle: f64
-    /// The blend of degrees in the last frame.
-    priv height: f64
-    priv pixels: Vec<u32>
-    /// Samples taken of each pixel since anything moved.
-    priv taken: u64
-    priv pace: Pace
-}
+@derive(Copy)
+pub struct Newton { priv c: Cx, priv angle: f64, priv zoom: f64, priv degree: u64, priv blend: f64 }
 
-pub fn Newton.new(width: f64, height: f64, density: f64) -> Newton {
-    let size = Size.fit(width, height, density, 340000.0).blocks()
-    Newton {
-        size, c: Cx { re: 1.0, im: 0.0 }, angle: 0.0, height: 0.0,
-        pixels: Vec.filled(size.count(), DARK.pack()), taken: 0, pace: Pace {},
-    }
-}
+pub fn Newton.new() -> Newton { Newton { c: Cx { re: 1.0 }, angle: 0.0, zoom: 1.0, degree: 3, blend: 0.0 } }
 
 /// The lower degree and the blend toward the next, going up and then back down. It rests at
 /// each whole degree, long enough for a still picture to sharpen.
@@ -39,55 +23,29 @@ pub fn degree_at(t: f64) -> (u64, f64) {
     ((MIN_DEGREE + whole).to_u64(), ease((height - whole) * 1.2 - 0.1))
 }
 
-pub fn Newton.frame(mut a: Newton, t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
-    let n = a.size.count()
-    if out.len() < n * 4 { return 0 }
+pub fn Newton.step(mut a: Newton, t: f64, dt: f64, input: Input) {
+    a.zoom = std.f64.clamp(a.zoom * std.f64.exp2(input.wheel), 0.4, 60.0)
     let goal = if input.present {
+        a.angle = std.f64.atan2(a.c.im, a.c.re)
         Cx { re: input.x * 1.6, im: -input.y * 1.6 }
     } else {
         a.angle += 0.15 * dt
         Cx.unit(a.angle)
     }
     let (degree, u) = degree_at(t)
-    let height = degree.to_f64() + u
+    a.degree = degree
+    a.blend = u
     let move_by = goal.sub(a.c)
-    if move_by.abs() > 1e-4 || height != a.height {
-        a.c = a.c.add(move_by.scale(chase(3.0, dt)))
-        a.height = height
-        a.taken = 0
-    } else if a.taken >= NEWTON_SAMPLES {
-        return 0
-    }
-    a.pace.next(dt, a.taken == 0)
-    let unit = 2.6 / std.num.min(a.size.w, a.size.h).to_f64()
-    let off = jitter(a.taken)
-    let left = 0.5 - 0.5 * a.size.w.to_f64() + off.re
-    let top = 0.5 * a.size.h.to_f64() - 0.5 - off.im
-    let across = std.simd.f32x4.from_array([0.0, unit.to_f32(), (2.0 * unit).to_f32(), (3.0 * unit).to_f32()])
-    for quad in 0..n / 4 {
-        let i = quad * 4
-        if a.pace.skips(i / a.size.w) { continue }
-        let zr = std.simd.f32x4.splat(((left + (i % a.size.w).to_f64()) * unit).to_f32()) + across
-        let zi = std.simd.f32x4.splat(((top - (i / a.size.w).to_f64()) * unit).to_f32())
-        let colors = basins(zr, zi, a.c, degree, u)
-        if a.taken == 0 {
-            colors.store_slice(mut a.pixels, i)
-            colors.store(mut out, i * 4)
-            continue
-        }
-        let each = colors.to_array()
-        for k in 0..4u64 {
-            let p = i + k
-            a.pixels[p] = average(a.pixels[p], each[k], a.taken.to_u32())
-            put_pixel(mut out, p, a.pixels[p])
-        }
-    }
-    a.taken += 1
-    n * 4
+    if move_by.abs() > 2e-4 { a.c = a.c.add(move_by.scale(chase(if input.present { 10.0 } else { 3.0 }, dt))) }
+}
+
+pub fn Newton.job(a: Newton) -> Job {
+    Job { kind: JOB_NEWTON, nums: [a.c.re, a.c.im, a.zoom, a.degree.to_f64(), a.blend, 0.0, 0.0, 0.0, 0.0] }
 }
 
 /// The colors of four starting points, by the root each one finds and how long it takes.
-priv fn basins(zr0: simd<f32, 4>, zi0: simd<f32, 4>, c: Cx, degree: u64, u: f64) -> simd<u32, 4> {
+@inline
+pub fn basins(zr0: simd<f32, 4>, zi0: simd<f32, 4>, c: Cx, degree: u64, u: f64) -> Rgb4 {
     let zr = zr0
     let zi = zi0
     let zero = std.simd.f32x4.splat(0.0)
@@ -136,5 +94,5 @@ priv fn basins(zr0: simd<f32, 4>, zi0: simd<f32, 4>, c: Cx, degree: u64, u: f64)
     let extra = std.simd.f32x4.select(miss < close, quick_log2_4(std.simd.f32x4.max(past, one)), zero)
     let shorten = one / std.simd.f32x4.max(splat4(1e-12), (zr * zr + zi * zi).sqrt())
     let glow = std.simd.f32x4.max(zero, std.simd.f32x4.min(splat4(0.92), splat4(0.10) + (steps - extra) * splat4(1.0 / 14.0)))
-    Rgb4.splat(DARK).mix(hue4(zr * shorten, zi * shorten), glow).pack()
+    Rgb4.splat(DARK).mix(hue4(zr * shorten, zi * shorten), glow)
 }

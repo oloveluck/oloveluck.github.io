@@ -9,7 +9,7 @@ mkdir -p dist dist-mcp build
 blood build app.root -o dist/surface.wasm --emit cdylib --target wasm32-unknown-unknown
 blood build site.main -o build/site
 build/site . dist
-cp web/boot.js public/favicon.svg public/privacy.txt public/robots.txt dist/
+cp web/boot.js web/painter.js public/favicon.svg public/privacy.txt public/robots.txt dist/
 for file in abi trap host window render editor; do cp "$BLOOD_SOURCE/pkg/ui/web/js/$file.js" dist/; done
 cp "$BLOOD_SOURCE/pkg/ui/linux/shaders.wgsl.inc" dist/ui.wgsl
 # The host looks for the module beside the page; every page here shares the one at the root.

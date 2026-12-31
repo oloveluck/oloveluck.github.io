@@ -1,66 +1,49 @@
 /// The Julia set of `z^2 + c`. Left alone, `c` circles through connected and dusty sets; the
-/// pointer takes it anywhere, and the picture sharpens whenever `c` rests.
+/// pointer takes it anywhere, and scrolling goes deeper.
 namespace loveluck
 
-priv const JULIA_LIMIT: u64 = 150
+priv const JULIA_LIMIT: u64 = 180
 priv const ORBIT: f64 = 0.7885
 priv const JULIA_BAIL: f64 = 1000.0
 /// Nothing that grows this fast is a pixel away from the set.
 priv const STEEP: f64 = 1e16
 /// An orbit whose neighbours have closed in this far is being drawn into a cycle for good.
 priv const CALM: f64 = 1e-10
-priv const MOST_SAMPLES: u64 = 8
+/// Beyond this, neighbouring pixels are nearly the same `f32`.
+priv const MOST_ZOOM: f64 = 60.0
 
+@derive(Copy)
 pub struct Julia {
-    pub size: Size
     priv c: Cx
     priv angle: f64
-    priv palette: Palette
-    priv pixels: Vec<u32>
-    /// Samples taken of each pixel since `c` last moved.
-    priv taken: u64
-    priv pace: Pace
+    priv zoom: f64
     /// The `c` someone else chose, which outranks the pointer.
     priv told: Option<Cx>
 }
 
-pub fn Julia.new(width: f64, height: f64, density: f64) -> Julia { Julia.within(width, height, density, 620000.0) }
+/// Starts among the connected sets, just before the dust.
+pub fn Julia.new() -> Julia { Julia { c: Cx.unit(2.1).scale(ORBIT), angle: 2.1, zoom: 1.0, told: .None } }
 
-/// One with at most `most` pixels.
-pub fn Julia.within(width: f64, height: f64, density: f64, most: f64) -> Julia {
-    let size = Size.fit(width, height, density, most).blocks()
-    Julia {
-        size,
-        // Starts among the connected sets, just before the dust.
-        c: Cx.unit(2.1).scale(ORBIT),
-        angle: 2.1,
-        palette: Palette.new([
-            (0.0, DARK),
-            (0.16, Rgb { r: 18.0, g: 26.0, b: 33.0 }),
-            (0.38, Rgb { r: 48.0, g: 74.0, b: 90.0 }),
-            (0.6, Rgb { r: 116.0, g: 152.0, b: 168.0 }),
-            (0.8, Rgb { r: 214.0, g: 186.0, b: 140.0 }),
-            (1.0, Rgb { r: 246.0, g: 232.0, b: 206.0 }),
-        ]),
-        pixels: Vec.filled(size.count(), DARK.pack()),
-        taken: 0,
-        pace: Pace {},
-        told: .None,
-    }
+pub fn julia_palette() -> Palette {
+    Palette.new([
+        (0.0, DARK),
+        (0.16, Rgb { r: 18.0, g: 26.0, b: 33.0 }),
+        (0.38, Rgb { r: 48.0, g: 74.0, b: 90.0 }),
+        (0.6, Rgb { r: 116.0, g: 152.0, b: 168.0 }),
+        (0.8, Rgb { r: 214.0, g: 186.0, b: 140.0 }),
+        (1.0, Rgb { r: 246.0, g: 232.0, b: 206.0 }),
+    ])
 }
 
 /// Heads for the set of `c`, starting there if this is the first one asked for.
 pub fn Julia.follow(mut j: Julia, c: Cx) {
-    if j.told.is_none() {
-        j.c = c
-        j.taken = 0
-    }
+    if j.told.is_none() { j.c = c }
     j.told = .Some(c)
 }
 
-pub fn Julia.frame(mut j: Julia, _t: f64, dt: f64, input: Input, mut out: [u8]) -> u64 {
-    let n = j.size.count()
-    if out.len() < n * 4 { return 0 }
+pub fn Julia.step(mut j: Julia, dt: f64, input: Input) {
+    j.zoom = std.f64.clamp(j.zoom * std.f64.exp2(input.wheel), 0.6, MOST_ZOOM)
+    let led = j.told.is_some() || input.present
     let goal = if j.told is .Some(c) { c } else if input.present {
         j.angle = std.f64.atan2(j.c.im, j.c.re)
         Cx { re: input.x * 1.1 - 0.3, im: -input.y * 0.95 }
@@ -69,55 +52,16 @@ pub fn Julia.frame(mut j: Julia, _t: f64, dt: f64, input: Input, mut out: [u8]) 
         Cx.unit(j.angle).scale(ORBIT)
     }
     let move_by = goal.sub(j.c)
-    if move_by.abs() > 1e-4 {
-        j.c = j.c.add(move_by.scale(chase(if j.told.is_none() { 3.0 } else { 9.0 }, dt)))
-        j.taken = 0
-    } else if j.taken >= MOST_SAMPLES {
-        return 0
-    }
-    j.pace.next(dt, j.taken == 0)
-    let unit = 2.5 / std.num.min(j.size.w, j.size.h).to_f64()
-    let off = jitter(j.taken)
-    let left = -0.5 * j.size.w.to_f64() + 0.5 + off.re
-    let top = 0.5 * j.size.h.to_f64() - 0.5 - off.im
-    let across = std.simd.f32x4.from_array([0.0, unit.to_f32(), (2.0 * unit).to_f32(), (3.0 * unit).to_f32()])
-    // z and -z share an orbit, so the second half of the picture is the first, turned around.
-    for quad in 0..n / 8 {
-        let i = quad * 4
-        if j.pace.skips(i / j.size.w) { continue }
-        let zr = std.simd.f32x4.splat(((left + (i % j.size.w).to_f64()) * unit).to_f32()) + across
-        let zi = std.simd.f32x4.splat(((top - (i / j.size.w).to_f64()) * unit).to_f32())
-        let colors = j.shade(zr, zi, unit)
-        if j.taken == 0 {
-            // Kept too, for later samples to be averaged with.
-            colors.0.store_slice(mut j.pixels, i)
-            colors.0.store(mut out, i * 4)
-            colors.1.store_slice(mut j.pixels, n - 4 - i)
-            colors.1.store(mut out, (n - 4 - i) * 4)
-            continue
-        }
-        let (near, far) = (colors.0.to_array(), colors.1.to_array())
-        for k in 0..4u64 {
-            j.settle(i + k, near[k], mut out)
-            j.settle(n - 4 - i + k, far[k], mut out)
-        }
-    }
-    j.taken += 1
-    n * 4
+    if move_by.abs() > 2e-4 { j.c = j.c.add(move_by.scale(chase(if led { 11.0 } else { 3.0 }, dt))) }
 }
 
-/// Adds one more sample to pixel `i`.
+pub fn Julia.job(j: Julia) -> Job { Job { kind: JOB_JULIA, nums: [j.c.re, j.c.im, j.zoom, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] } }
+
+/// The colors of four points.
 @inline
-priv fn Julia.settle(mut j: Julia, i: u64, color: u32, mut out: [u8]) {
-    j.pixels[i] = average(j.pixels[i], color, j.taken.to_u32())
-    put_pixel(mut out, i, j.pixels[i])
-}
-
-/// The colors of four points, and of the points opposite them in the order those are drawn.
-/// Opposite slopes face opposite ways.
-priv fn Julia.shade(j: Julia, zr: simd<f32, 4>, zi: simd<f32, 4>, unit: f64) -> (simd<u32, 4>, simd<u32, 4>) {
-    let c_re = std.simd.f32x4.splat(j.c.re.to_f32())
-    let c_im = std.simd.f32x4.splat(j.c.im.to_f32())
+pub fn julia_colors(palette: Palette, c: Cx, zr: simd<f32, 4>, zi: simd<f32, 4>, unit: f64) -> Rgb4 {
+    let c_re = std.simd.f32x4.splat(c.re.to_f32())
+    let c_im = std.simd.f32x4.splat(c.im.to_f32())
     let zero = std.simd.f32x4.splat(0.0)
     let one = std.simd.f32x4.splat(1.0)
     let two = std.simd.f32x4.splat(2.0)
@@ -159,12 +103,10 @@ priv fn Julia.shade(j: Julia, zr: simd<f32, 4>, zi: simd<f32, 4>, unit: f64) -> 
     let u = (std.simd.f32x4.max(zero, count) * splat4(1.6 * 1.6 / 160.0)).sqrt()
     let away = r * digits * splat4(0.693_147_180_559_945_3 / unit) / (grown + speck)
     let thread = splat4(0.7) * std.simd.f32x4.max(zero, one - away * splat4(1.0 / 1.4))
-    let base = j.palette.at4(u)
+    let base = palette.at4(u)
     let lean = ny - nx
     let out = bail <= m2
     let edge = Rgb4 { r: splat4(222.0), g: splat4(203.0), b: splat4(167.0) }
     let rest = Rgb4.select(steep <= grown2, edge, Rgb4.splat(DARK))
-    let near = Rgb4.select(out, base.lit(lean, thread), rest).pack()
-    let far = Rgb4.select(out, base.lit(zero - lean, thread), rest).pack().to_array()
-    (near, std.simd.u32x4.from_array([far[3], far[2], far[1], far[0]]))
+    Rgb4.select(out, base.lit(lean, thread), rest)
 }

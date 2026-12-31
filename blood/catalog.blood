@@ -23,14 +23,14 @@ pub fn catalog() -> Vec<Entry> {
             hint: "Drag to spin it.",
         },
         Entry {
-            slug: "mandelbrot", title: "mandelbrot set", settle: 16,
+            slug: "mandelbrot", title: "mandelbrot set", settle: 1,
             about: "Start at zero and repeat z → z² + c. The dark body is every c that never escapes, and its edge has no end: each dive magnifies it up to a trillion times.",
-            hint: "Tap to dive. The corner shows the Julia set for the point under your pointer.",
+            hint: "Scroll to zoom, drag to move, tap to dive. The corner shows the Julia set under your pointer.",
         },
         Entry {
-            slug: "julia", title: "julia set", settle: 2,
+            slug: "julia", title: "julia set", settle: 8,
             about: "The Mandelbrot rule, z → z² + c, with c held still and the starting point varied instead. As c moves, the set joins up and falls to dust.",
-            hint: "Move the pointer to choose c.",
+            hint: "Move to choose c. Scroll to zoom.",
         },
         Entry {
             slug: "flame", title: "fractal flame", settle: 90,
@@ -43,19 +43,19 @@ pub fn catalog() -> Vec<Entry> {
             hint: "Drag to travel through it.",
         },
         Entry {
-            slug: "newton", title: "newton fractal", settle: 2,
+            slug: "newton", title: "newton fractal", settle: 8,
             about: "Newton’s method hunting for the roots of a polynomial from every starting point at once. Color says which root it found, and brightness how long it took.",
-            hint: "Move the pointer to move the roots.",
+            hint: "Move to push the roots. Scroll to zoom.",
         },
         Entry {
-            slug: "mobius", title: "möbius flow", settle: 1,
+            slug: "mobius", title: "möbius flow", settle: 8,
             about: "The map (az + b) / (cz + d), with each point colored by where it lands. The grid bends, but its lines still cross at right angles.",
             hint: "The point sent to infinity follows your pointer.",
         },
         Entry {
             slug: "lorenz", title: "lorenz attractor", settle: 460,
             about: "Two paths through the same three equations, starting a thousandth apart. They travel together for a while, then lose each other completely.",
-            hint: "Drag to turn it.",
+            hint: "Drag to turn it. Scroll to zoom.",
         },
         Entry {
             slug: "fern", title: "barnsley fern", settle: 60,
@@ -65,17 +65,17 @@ pub fn catalog() -> Vec<Entry> {
         Entry {
             slug: "dragon", title: "dragon curve", settle: 780,
             about: "A strip of paper folded in half eleven times, always the same way, then opened until every crease is a right angle. It never crosses itself.",
-            hint: "Move the pointer to curl and straighten it.",
+            hint: "Move across to curl and straighten it.",
         },
         Entry {
             slug: "knot", title: "torus knots", settle: 40,
             about: "A torus knot winds p times around a ring while circling its tube q times. Each one here gives way to the next.",
-            hint: "Drag to turn it.",
+            hint: "Drag to turn it. Scroll to zoom.",
         },
         Entry {
             slug: "hopf", title: "hopf fibration", settle: 40,
             about: "Every point of a sphere has its own circle in four dimensions. Projected into three, no two circles touch and every pair is linked.",
-            hint: "Drag to turn it.",
+            hint: "Drag to turn it. Scroll to zoom.",
         },
     ]
 }

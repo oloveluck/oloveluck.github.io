@@ -111,7 +111,7 @@ pub fn Flame.frame(mut f: Flame, t: f64, dt: f64, input: Input, mut out: [u8]) -
     let n = f.size.count()
     if out.len() < n * 4 { return 0 }
     let goal = if input.present { Cx { re: input.x * 0.55, im: input.y * 0.55 } } else { Cx {} }
-    f.push = f.push.add(goal.sub(f.push).scale(chase(1.6, dt)))
+    f.push = f.push.add(goal.sub(f.push).scale(chase(5.0, dt)))
     let lap = t / (HOLD + TURN_INTO)
     let which = std.f64.floor(lap).to_u64()
     let turning = ease((std.f64.fract(lap) * (HOLD + TURN_INTO) - HOLD) / TURN_INTO)
