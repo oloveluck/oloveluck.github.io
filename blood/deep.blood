@@ -568,7 +568,7 @@ priv fn Reference.follow_pull(r: Reference, from: Cx, start: Arrival, goal: Cx, 
     let spent: u64 = 0
     for _ in 0..20u64 {
         let miss = goal.sub(cycle.pull)
-        if miss.abs() < 1e-3 * drift.pull.abs() * unit || miss.abs() < 1e-12 { return (.Some(Arrival { away, cycle, drift }), spent) }
+        if miss.abs() < 1e-4 * drift.pull.abs() * unit || miss.abs() < 1e-12 { return (.Some(Arrival { away, cycle, drift }), spent) }
         let step = miss.scale(std.f64.min(1.0, 0.3 / miss.abs())).over(drift.pull)
         away = away.add(step)
         let d = from.add(away)
@@ -612,7 +612,7 @@ priv fn Reference.outline(r: Reference, from: Cx, cycle: Cycle, drift: Drift, un
         shrink *= OUT_TO
     }
     let rest = terms[AROUND - 2].abs() + terms[AROUND - 1].abs()
-    (if rest < 0.1 { .Some(move terms) } else { .None }, spent)
+    (if rest < 0.01 { .Some(move terms) } else { .None }, spent)
 }
 
 /// `n` times the angle of the point `k` on the way round.
@@ -631,7 +631,7 @@ priv fn pull_at(terms: [Cx], goal: Cx, guess: Cx) -> Option<Cx> {
         let step = value.sub(goal).over(slope)
         pull = pull.sub(step)
         if !(pull.abs() < 1.5) { return .None }
-        if step.abs() * terms[1].abs() < 0.02 { return .Some(pull) }
+        if step.abs() * terms[1].abs() < 0.001 { return .Some(pull) }
     }
     .None
 }
