@@ -760,7 +760,7 @@ priv struct Inside { sure: Vec<bool>, hints: Vec<Hint> }
 /// `known`, and what else can be learned about the inside from the points `left` in about `afford`
 /// steps, with the steps it took. What is known spreads from pixel to pixel. When it can spread no
 /// further, a new point is tried, in a scattered order, so that the first few find the large parts.
-priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: u64, move known: Inside) -> (Inside, u64) {
+priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: u64, patience: u64, move known: Inside) -> (Inside, u64) {
     // Too deep for the plain numbers used here.
     if on.exponent < -450.0 { return (move known, 0) }
     let Inside { sure, hints } = move known
@@ -779,7 +779,7 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
     let spent: u64 = 0
     let next: u64 = 0
     let tried: u64 = 0
-    while spent < afford && (next < hints.len() || tried < 2 * count && misses < MISSES) {
+    while spent < afford && (next < hints.len() || tried < 2 * count && misses < patience) {
         let hint: Option<Hint> = if next < hints.len() { .Some(hints[next]) } else { .None }
         let at = if hint is .Some(h) { h.at } else if tried % 2 == 0 && tried / 2 < order.len() { order[tried / 2].at } else { left[(tried / 2 * stride) % count].at }
         if hint.is_some() { next += 1 } else { tried += 1 }
@@ -867,14 +867,15 @@ priv fn Reference.settle(r: Reference, on: Lattice, home: f64, move out: Vec<Loo
     let lap = r.lap(on, home, move out, move near, cap, limit)
     if lap.left.len() + lap.back.len() == 0 { return lap }
     let all = joined(lap.left, lap.back)
-    let (inside, looked) = r.explore(on, all, cap, (lap.spent / 2 + 2_000_000) / WALK_COST, move known)
+    let (inside, looked) = r.explore(on, all, cap, (lap.spent / 2 + 2_000_000) / WALK_COST, MISSES, move known)
     let spent = lap.spent + WALK_COST * looked
     let left = [l for l in lap.left if !inside.sure[l.at]]
     let stuck = [l for l in lap.back if !inside.sure[l.at]]
     if left.len() + stuck.len() == 0 || cap >= limit || 3 * spent > afford {
-        // Before giving up, a few of the rest get a much longer look: the large parts are among them.
+        // Before giving up, the rest get a much longer and more patient look: the large parts are
+        // among them.
         let rest = joined(left, stuck)
-        let (last, took) = r.explore(on, rest, std.num.min(limit, cap * LONGER), afford / 8 / WALK_COST, move inside)
+        let (last, took) = r.explore(on, rest, std.num.min(limit, cap * LONGER), afford / 8 / WALK_COST, 8 * MISSES, move inside)
         return Lap { told: [t for t in lap.told], left: [l for l in rest if !last.sure[l.at]], back: [], spent: spent + WALK_COST * took }
     }
     let rest = r.settle(on, home, move left, move stuck, std.num.min(limit, cap * 2), limit, afford - spent, move inside)
