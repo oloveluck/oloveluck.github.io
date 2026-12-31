@@ -19,6 +19,8 @@ pub const AFFORDED: u64 = 100_000_000
 /// single steps.
 priv const TURNS: u64 = 600
 priv const TURN_COST: u64 = 6
+/// What a step around a cycle costs in single steps.
+priv const WALK_COST: u64 = 4
 priv const HUGE: f64 = 1e90
 
 /// What to do to a difference `w` and an offset `d` to skip some steps: `a w + b d`, as long as
@@ -494,6 +496,171 @@ priv fn Lattice.offset(l: Lattice, at: u64) -> Cx {
     Cx { re: l.left + (at % TILE_WIDE).to_f64() * l.pixel, im: l.top - (at / TILE_WIDE).to_f64() * l.pixel }
 }
 
+/// Goes `steps` round from `start`, near zero, for the point `c`, which is `d` from the reference.
+/// Returns where that ends and how much a nudge to the start has grown. Without `lows` it leaps
+/// where it can; with, it notes each step that comes nearer zero than all before.
+priv fn Reference.walk(r: Reference, start: Cx, c: Cx, d: Cx, steps: u64, mut lows: Option<Vec<u64>>) -> (Cx, Cx) {
+    let grown = Cx { re: 1.0 }
+    let least = 1e9
+    let noting = lows is .Some(_)
+    let last = r.orbit.len().saturating_sub(1)
+    let rows = r.rows.len()
+    let z = start
+    let w = start
+    let m: u64 = 0
+    let n: u64 = 0
+    while n < steps {
+        if last < 2 {
+            grown = grown.mul(z.scale(2.0))
+            z = z.mul(z).add(c)
+            n += 1
+        } else {
+            let leap = Leap { a: Cx {}, b: Cx {}, reach: 0.0 }
+            let length: u64 = 0
+            if m > 0 && !noting {
+                let near = w.re * w.re + w.im * w.im
+                let j = m - 1
+                let row: u64 = 0
+                while row + 1 < rows && n + (1 << row) <= steps {
+                    let k = r.rows[row] + (j >> row)
+                    if k >= r.rows[row + 1] { break }
+                    let g = r.leaps[k]
+                    if near >= g.reach { break }
+                    leap = g
+                    length = 1 << row
+                    if (j >> row) & 1 == 1 { break }
+                    row += 1
+                }
+            }
+            if length > 0 {
+                w = leap.a.mul(w).add(leap.b.mul(d))
+                grown = grown.mul(leap.a)
+                m += length
+                n += length
+            } else {
+                let z0 = r.orbit[m]
+                grown = grown.mul(z0.add(w).scale(2.0))
+                w = z0.scale(2.0).add(w).mul(w).add(d)
+                m += 1
+                n += 1
+            }
+            z = r.orbit[m].add(w)
+            if z.re * z.re + z.im * z.im < w.re * w.re + w.im * w.im || m >= last {
+                w = z
+                m = 0
+            }
+        }
+        let size = z.re * z.re + z.im * z.im
+        if size > FAR { break }
+        if noting && size < least {
+            least = size
+            if lows is .Some(mut list) { list.push(n) }
+        }
+    }
+    (z, grown)
+}
+
+/// Finds the point near `start` that `period` steps bring back to itself, and how much a nudge to
+/// it grows on the way: under 1, everything around falls into that cycle.
+priv fn Reference.cycle(r: Reference, start: Cx, c: Cx, d: Cx, period: u64, mut spent: u64) -> Option<(Cx, Cx)> {
+    let z = start
+    let none: Option<Vec<u64>> = .None
+    for _ in 0..12 {
+        let (end, grown) = r.walk(z, c, d, period, mut none)
+        spent += period
+        let off = end.sub(z)
+        let by = grown.sub(Cx { re: 1.0 })
+        let size = by.re * by.re + by.im * by.im
+        if !(size > 1e-20) || !(size < 1e200) || end.abs() > 30.0 { return .None }
+        let step = Cx { re: (off.re * by.re + off.im * by.im) / size, im: (off.im * by.re - off.re * by.im) / size }
+        z = z.sub(step)
+        if step.abs() <= 1e-9 * z.abs() + 1e-300 { return .Some((z, grown)) }
+        // Far from where it began it would be another cycle's.
+        if z.abs() > 3.0 { return .None }
+    }
+    .None
+}
+
+/// Marks those of the points `left` that lie inside the set, by the cycles they fall into, for up to
+/// `afford` steps. How strongly a cycle attracts maps its whole part of the set onto a disc, so one
+/// point also tells how far around it is sure to be inside. Returns the steps spent.
+priv fn fill_inside(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: u64, mut sure: Vec<bool>, mut known: Vec<u64>) -> u64 {
+    let scale = power(on.exponent)
+    // Too deep for the plain numbers used here; the other way of telling still works.
+    if on.exponent < -450.0 { return 0 }
+    let spent: u64 = 0
+    let missed: u64 = 0
+    let count = left.len()
+    // In a scattered order, so that the first few find the large parts.
+    let stride: u64 = if count % 7919 == 0 { 7907 } else { 7919 }
+    for k in 0..count {
+        if spent > afford || missed > 250 { break }
+        let l = left[(k * stride) % count]
+        if sure[l.at] { continue }
+        let d = on.offset(l.at).scale(scale)
+        let found: Option<(Cx, Cx)> = .None
+        let period: u64 = 0
+        let none: Option<Vec<u64>> = .None
+        // The cycle its neighbors fall into, most likely. The last one that worked comes last.
+        for back in 0..std.num.min(3, known.len()) {
+            let p = known[known.len() - 1 - back]
+            let (start, _) = r.walk(Cx {}, l.c, d, p, mut none)
+            spent += p
+            if r.cycle(start, l.c, d, p, mut spent) is .Some(hit) {
+                if hit.1.abs() < 1.0 {
+                    found = .Some(hit)
+                    period = p
+                    break
+                }
+            }
+        }
+        if found.is_none() && (missed < 40 || missed % 8 == 0) {
+            // The length of its cycle is one of the steps that came nearest zero so far.
+            let lows: Option<Vec<u64>> = .Some([])
+            let _ = r.walk(Cx {}, l.c, d, cap, mut lows)
+            spent += cap
+            let list = lows ?? []
+            for p in list {
+                if known.contains(p) { continue }
+                let (start, _) = r.walk(Cx {}, l.c, d, p, mut none)
+                spent += p
+                let .Some(hit) = r.cycle(start, l.c, d, p, mut spent) else { continue }
+                if hit.1.abs() < 1.0 {
+                    found = .Some(hit)
+                    period = p
+                    known.push(p)
+                    break
+                }
+            }
+        }
+        let .Some((z, pull)) = found else {
+            missed += 1
+            continue
+        }
+        missed = 0
+        sure[l.at] = true
+        // How the pull changes a few pixels away gives the distance to the rim, within a factor of 4.
+        let aside = Cx { re: 3.0 * on.pixel * scale }
+        let near_c = if r.orbit.len() < 3 { Cx { re: l.c.re + 3.0 * l.unit, im: l.c.im } } else { l.c.add(aside) }
+        let .Some((_, other)) = r.cycle(z, near_c, d.add(aside), period, mut spent) else { continue }
+        let change = std.f64.max(1e-6, other.sub(pull).abs()) / 3.0
+        let reach = std.f64.min(400.0, 0.25 * (1.0 - pull.re * pull.re - pull.im * pull.im) / change)
+        if reach < 1.0 { continue }
+        let (x, y) = ((l.at % TILE_WIDE).to_f64(), (l.at / TILE_WIDE).to_f64())
+        let most = (TILE_WIDE - 1).to_f64()
+        let top = std.f64.max(0.0, std.f64.ceil(y - reach)).to_u64()
+        let bottom = std.f64.min(most, std.f64.floor(y + reach)).to_u64()
+        for row in top..=bottom {
+            let up = row.to_f64() - y
+            let half = std.f64.sqrt(std.f64.max(0.0, reach * reach - up * up))
+            let from = std.f64.max(0.0, std.f64.ceil(x - half)).to_u64()
+            let to = std.f64.min(most, std.f64.floor(x + half)).to_u64()
+            for column in from..=to { sure[row * TILE_WIDE + column] = true }
+        }
+    }
+    spent
+}
+
 /// Settles points for good, or as many as `afford` steps will do. Beside the reference they go in
 /// leaps, and in single steps when they have strayed too far for that, until they come back near
 /// zero. `back` are those at zero, `free` those that have strayed. Everyone gets a little longer
@@ -504,6 +671,8 @@ priv fn settle(r: Reference, on: Lattice, home: f64, move free: Vec<Loose>, move
     let near = move back
     let cap = HASTE * 2
     let spent: u64 = 0
+    let sure: Vec<bool> = Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false)
+    let known: Vec<u64> = []
     loop {
         let begun = spent
         let left: Vec<Loose> = []
@@ -521,6 +690,14 @@ priv fn settle(r: Reference, on: Lattice, home: f64, move free: Vec<Loose>, move
             spent += turns * TURN_COST + linger(out, cap, home, mut ends, mut left, mut again)
             out = []
             near = move again
+        }
+        if left.len() > 0 {
+            // Nothing takes longer than what never leaves, so look for that before going on.
+            let most = (spent - begun) / 4 + 200_000
+            spent += WALK_COST * fill_inside(r, on, left, cap, most / WALK_COST, mut sure, mut known)
+            let rest: Vec<Loose> = []
+            for l in left { if !sure[l.at] { rest.push(l) } }
+            left = move rest
         }
         if left.len() == 0 { return spent }
         if cap >= limit || spent + 2 * (spent - begun) > afford {
@@ -546,7 +723,7 @@ pub fn trace(points: [Cx], unit: f64, limit: u64, afford: u64, mut ends: Vec<Esc
         return 0
     }
     let none: Vec<Loose> = []
-    settle(Reference.none(), Lattice { left: 0.0, top: 0.0, pixel: 0.0, exponent: 0.0 }, 0.0, move late, move none, limit, afford, mut ends)
+    settle(Reference.none(), Lattice { left: 0.0, top: 0.0, pixel: unit, exponent: 0.0 }, 0.0, move late, move none, limit, afford, mut ends)
 }
 
 /// Pixels across a tile, and the extra ones around it that hide the seams.
