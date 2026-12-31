@@ -557,16 +557,32 @@ priv fn Reference.shortest(r: Reference, p: Place, cycle: Cycle) -> Answer {
 }
 
 /// The cycle the point falls into, looked for from where it has got to after `steps` steps.
-priv fn Reference.find_cycle(r: Reference, p: Place, steps: u64) -> Answer {
+/// A cycle that surely pulls its point in, and how it changes around there.
+@derive(Copy)
+priv struct Found { cycle: Cycle, drift: Drift }
+
+/// The cycle of `period` near `start`, if it is proven to be there and to pull points in. A shorter
+/// one that it goes round several times, as a bulb's does its parent's, is not that.
+priv fn Reference.attractor(r: Reference, p: Place, start: Cx, period: u64) -> (Option<Found>, u64) {
+    let answer = r.cycle(p, start, period)
+    let .Some(any) = answer.cycle else { return (.None, answer.spent) }
+    let shortest = r.shortest(p, any)
+    let cycle = shortest.cycle ?? any
+    let drift = r.drift(p, cycle)
+    let spent = answer.spent + shortest.spent + cycle.period
+    (if proven(cycle, drift) { .Some(Found { cycle, drift }) } else { .None }, spent)
+}
+
+priv fn Reference.find_cycle(r: Reference, p: Place, steps: u64) -> (Option<Found>, u64) {
     let path = r.path(p, steps)
-    if path.len() < steps { return Answer { spent: path.len() } }
+    if path.len() < steps { return (.None, path.len()) }
     let spent = steps
     for period in lows(path) {
-        let answer = r.cycle(p, path[steps / period * period - 1], period)
-        spent += answer.spent
-        if answer.cycle.is_some() { return Answer { spent, ..answer } }
+        let (found, took) = r.attractor(p, path[steps / period * period - 1], period)
+        spent += took
+        if found.is_some() { return (found, spent) }
     }
-    Answer { spent }
+    (.None, spent)
 }
 
 /// How `z` answers to a nudge of the start of its cycle (`a`) and of the point itself (`c`), and how
@@ -787,24 +803,14 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
         if sure[at] || !open[at] { continue }
         let d = on.offset(at).scale(scale)
         let p = Place { c: r.c.add(d), d }
-        let answer = if hint is .Some(h) { r.cycle(p, h.z, h.period) } else { r.find_cycle(p, cap) }
-        spent += answer.spent
-        let .Some(any) = answer.cycle else {
+        let (found, took) = if hint is .Some(h) { r.attractor(p, h.z, h.period) } else { r.find_cycle(p, cap) }
+        spent += took
+        let .Some(it) = found else {
             open[at] = false
             if hint.is_none() { misses += 1 }
             continue
         }
-        // A bulb's cycle goes round its parent's several times.
-        let shortest = r.shortest(p, any)
-        spent += shortest.spent
-        let cycle = shortest.cycle ?? any
-        let drift = r.drift(p, cycle)
-        spent += cycle.period
-        if !proven(cycle, drift) {
-            open[at] = false
-            if hint.is_none() { misses += 1 }
-            continue
-        }
+        let (cycle, drift) = (it.cycle, it.drift)
         misses = 0
         sure[at] = true
         // All but the smallest parts are best filled all at once. Its size in pixels is about one over this.
