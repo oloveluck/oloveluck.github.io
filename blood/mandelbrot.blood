@@ -8,7 +8,7 @@ namespace loveluck
 priv const DIVE: f64 = 0.6
 /// Seconds at the whole set before a dive, and at the bottom after it.
 priv const REST: f64 = 2.0
-priv const FADE: f64 = 0.9
+priv const DISSOLVE: f64 = 0.9
 /// How far the dives chosen here go, in doublings: about as many digits as there are below.
 priv const DIVE_DEPTH: f64 = 170.0
 /// Where digits would outgrow the space for them. Nobody will scroll this far.
@@ -518,7 +518,7 @@ priv fn Mandelbrot.steer(mut m: Mandelbrot, dt: f64, input: Input) {
 /// Carries the dive on, no faster than its tiles are ready.
 priv fn Mandelbrot.glide(mut m: Mandelbrot, dt: f64) {
     if m.leaving {
-        m.veil -= dt / FADE
+        m.veil -= dt / DISSOLVE
         if m.veil > 0.0 { return }
         let none: [u32; 1] = [0u32]
         m.leaving = false
@@ -534,7 +534,7 @@ priv fn Mandelbrot.glide(mut m: Mandelbrot, dt: f64) {
         return
     }
     if m.veil < 1.0 {
-        if m.ready > 0.95 { m.veil = std.f64.min(1.0, m.veil + dt / FADE) }
+        if m.ready > 0.95 { m.veil = std.f64.min(1.0, m.veil + dt / DISSOLVE) }
         return
     }
     if m.rest > 0.0 {
