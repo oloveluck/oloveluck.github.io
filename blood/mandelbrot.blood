@@ -323,11 +323,12 @@ priv fn Mandelbrot.arrange(mut m: Mandelbrot) {
             let _ = m.want(level - up, c, from + if up == 2 { 50.0 } else { 0.0 }, false)
         }
     }
-    // Zooming out can be quicker than any drawing, so wider pictures are kept at hand, each good for
-    // `RUNG` levels until the next.
+    // Zooming out can be quicker than any drawing, so wider pictures are kept at hand, each covering
+    // the view from as far out as it takes for the next to do.
     for rung in rungs(level) {
         let up = (level - rung).to_f64()
-        for c in m.cells(rung, middle, reach_x * std.f64.exp2(RUNG.to_f64()), reach_y * std.f64.exp2(RUNG.to_f64())) {
+        let out = std.f64.exp2(std.f64.max(0.0, up - 2.0))
+        for c in m.cells(rung, middle, reach_x * out, reach_y * out) {
             let _ = m.want(rung, c, 60.0 + up, false)
         }
     }
