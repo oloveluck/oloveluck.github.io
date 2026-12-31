@@ -100,6 +100,10 @@ test "points of the Mandelbrot set are told from the rest" {
     trace(points, 1e-3, 100000, mut ends)
     let outside = [false, true, false, true, true, true, false, true]
     for i in 0..8u64 { assert ends[i].out == outside[i] }
+    // One that time ran out on counts as edge.
+    let hasty: Vec<Escape> = Vec.filled<Escape>(8, blank)
+    trace(points, 1e-3, 100, mut hasty)
+    assert hasty[7].out && hasty[7].away == 0.0 && !hasty[0].out && hasty[1].count == ends[1].count
     // It takes about pi over the square root of the distance to squeeze past the cusp.
     assert near(ends[7].count, std.f64.PI / 0.01, 12.0)
     assert ends[3].away > 1.0 && near(ends[3].count, ends[4].count, 0.01)
@@ -116,7 +120,7 @@ test "the quick logarithm is close to the real one" {
 priv fn serve(mut m: Mandelbrot, most: u64) {
     for _ in 0..most {
         let .Some(job) = m.claim() else { return }
-        m.done(job.id, TileNews { late: 0, inside: 0, edge: .None })
+        m.done(job.id, TileNews { late: 0, unsure: 0, edge: .None })
     }
 }
 

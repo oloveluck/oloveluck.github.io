@@ -23,7 +23,7 @@ priv const ARRIVAL: f64 = 0.3
 /// Seconds without a hand before the view counts as still.
 priv const STILL: f64 = 0.16
 /// The most that hard tiles may raise the steps allowed.
-priv const MOST_EFFORT: u64 = 16
+priv const MOST_EFFORT: u64 = 4
 priv const GLIDE_DECAY: f64 = 4.5
 
 /// The whole set. Everywhere here coordinates have 4 added, which keeps them positive.
@@ -351,7 +351,7 @@ pub fn Mandelbrot.layers(m: Mandelbrot) -> Vec<Layer> {
 }
 
 /// Steps to allow at `level`. Deeper views need more to tell the edge from the inside.
-priv fn Mandelbrot.limit(m: Mandelbrot, level: u64) -> u64 { (1200 + 350 * level) * m.effort }
+priv fn Mandelbrot.limit(m: Mandelbrot, level: u64) -> u64 { (1500 + 150 * level) * m.effort }
 
 /// Makes sure there is a reference near enough and exact enough for `level`.
 priv fn Mandelbrot.refer(mut m: Mandelbrot, level: u64) {
@@ -428,8 +428,8 @@ pub fn Mandelbrot.done(mut m: Mandelbrot, id: u32, news: TileNews) {
         if !m.tiles[i].shown { m.tiles[i].born = m.time }
         m.tiles[i].shown = true
         let level = m.tiles[i].level
-        if news.inside > 0 && news.late > TILE_WIDE * TILE_WIDE / 150 && m.tiles[i].effort < MOST_EFFORT {
-            // Many points were still escaping when time ran out: some of the rest would have too.
+        if news.unsure > TILE_WIDE && news.late > TILE_WIDE && m.tiles[i].effort < MOST_EFFORT {
+            // Many points were still escaping when time ran out: more of the rest would have too.
             m.effort = std.num.max(m.effort, m.tiles[i].effort * 2)
             m.tiles[i].redo = true
         }

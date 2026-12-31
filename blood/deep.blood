@@ -115,7 +115,11 @@ pub fn Reference.prepare(mut r: Reference, span: f64) {
 @derive(Copy)
 priv struct Loose { at: u64, c: Cx, z: Cx, slope: Cx, unit: f64, n: u64 }
 
-priv enum Fate { Out(Escape), In, Free(Loose) }
+priv enum Fate { Out(Escape), In, Free(Loose), Unsure }
+
+/// What to call a point that time ran out on. Only the very edge of the set takes so long, so it
+/// is drawn as edge.
+priv fn unsure() -> Escape { Escape { out: true, count: 0.0, light: 1.0, away: 0.0 } }
 
 /// The smooth step count, light and distance of a point that has escaped to `z`, given how fast
 /// `z` moves per pixel.
@@ -222,7 +226,7 @@ priv fn Reference.follow(r: Reference, offset: Cx, pixel: f64, exponent: f64, li
             shrunk = Cx { re: 1.0 }
         }
     }
-    .In
+    .Unsure
 }
 
 /// Finishes pixels with ordinary numbers, two at a time, in at most `patience` steps each. Those
@@ -412,7 +416,12 @@ priv fn linger(work: [Loose], limit: u64, mut ends: Vec<Escape>) {
             if (gone >> bit) & 1u32 == 1u32 {
                 ends[work[who[i]].at] = escaped(ns[i].to_f64(), Cx { re: x.lane(i), im: y.lane(i) }, Cx { re: px.lane(i), im: py.lane(i) })
                 who[i] = none
-            } else if (caught >> bit) & 1u32 == 1u32 || ns[i] >= limit { who[i] = none }
+            } else if (caught >> bit) & 1u32 == 1u32 {
+                who[i] = none
+            } else if ns[i] >= limit {
+                ends[work[who[i]].at] = unsure()
+                who[i] = none
+            }
         }
     }
 }
@@ -432,7 +441,7 @@ pub fn trace(points: [Cx], unit: f64, limit: u64, mut ends: Vec<Escape>) {
     }
     let late: Vec<Loose> = []
     finish(work, std.num.min(limit, HASTE), mut ends, mut late)
-    if limit > HASTE { linger(late, limit, mut ends) }
+    if limit > HASTE { linger(late, limit, mut ends) } else { for l in late { ends[l.at] = unsure() } }
 }
 
 /// Pixels across a tile, and the extra ones around it that hide the seams.
@@ -445,15 +454,15 @@ pub const TILE_WIDE: u64 = 260
 @derive(Copy)
 pub struct TileWork { pub level: u64, pub limit: u64, pub deep: bool, pub x: f64, pub y: f64, pub aim_x: f64, pub aim_y: f64 }
 
-/// What drawing it taught: how many pixels escaped only near the end of the time allowed, how many pixels never did, and the pixel on the
+/// What drawing it taught: how many pixels escaped only near the end of the time allowed, how many it ran out of time on, and the pixel on the
 /// edge of the set nearest the aim, if there is one.
 @derive(Copy)
-pub struct TileNews { pub late: u64, pub inside: u64, pub edge: Option<Cx> }
+pub struct TileNews { pub late: u64, pub unsure: u64, pub edge: Option<Cx> }
 
 /// Draws a tile.
 pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> TileNews {
     let count = TILE_WIDE * TILE_WIDE
-    let none = TileNews { late: 0, inside: 0, edge: .None }
+    let none = TileNews { late: 0, unsure: 0, edge: .None }
     if out.len() < count * 4 { return none }
     let blank = Escape { out: false, count: 0.0, light: 1.0, away: 1e9 }
     let ends: Vec<Escape> = Vec.filled<Escape>(count, blank)
@@ -471,6 +480,7 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
             match reference.follow(d, pixel, e, work.limit, false, at) {
                 .Out(end) => { ends[at] = end }
                 .In => {}
+                .Unsure => { ends[at] = unsure() }
                 .Free(l) => loose.push(l)
             }
         }
@@ -478,7 +488,11 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
         finish(loose, PATIENCE, mut ends, mut late)
         for l in late {
             let d = Cx { re: left + (l.at % TILE_WIDE).to_f64() * pixel, im: top - (l.at / TILE_WIDE).to_f64() * pixel }
-            if reference.follow(d, pixel, e, work.limit, true, l.at) is .Out(end) { ends[l.at] = end }
+            match reference.follow(d, pixel, e, work.limit, true, l.at) {
+                .Out(end) => { ends[l.at] = end }
+                .In => {}
+                _ => { ends[l.at] = unsure() }
+            }
         }
     } else {
         let size = std.f64.exp2(-work.level.to_f64())
@@ -493,10 +507,8 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
     let nearest = 1e18
     for at in 0..count {
         let end = ends[at]
-        if !end.out {
-            news.inside += 1
-            continue
-        }
+        if !end.out { continue }
+        if end.count == 0.0 && end.away == 0.0 { news.unsure += 1 }
         if end.count > 0.6 * work.limit.to_f64() { news.late += 1 }
         if end.away >= 1.2 { continue }
         let p = Cx { re: (at % TILE_WIDE).to_f64() - APRON.to_f64() + 0.5, im: (at / TILE_WIDE).to_f64() - APRON.to_f64() + 0.5 }
