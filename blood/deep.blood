@@ -497,13 +497,14 @@ priv fn Lattice.offset(l: Lattice, at: u64) -> Cx {
 /// Settles points for good, or as many as `afford` steps will do. Beside the reference they go in
 /// leaps, and in single steps when they have strayed too far for that, until they come back near
 /// zero. `back` are those at zero, `free` those that have strayed. Everyone gets a little longer
-/// each time round, so whatever is left at the end is what takes longest, wherever it is.
-priv fn settle(r: Reference, on: Lattice, home: f64, move free: Vec<Loose>, move back: Vec<Loose>, limit: u64, afford: u64, mut ends: Vec<Escape>) {
+/// each time round, so whatever is left at the end is what takes longest, wherever it is. Returns the
+/// steps spent.
+priv fn settle(r: Reference, on: Lattice, home: f64, move free: Vec<Loose>, move back: Vec<Loose>, limit: u64, afford: u64, mut ends: Vec<Escape>) -> u64 {
     let out = move free
     let near = move back
     let cap = HASTE * 2
     let spent: u64 = 0
-    while true {
+    loop {
         let begun = spent
         let left: Vec<Loose> = []
         while out.len() + near.len() > 0 {
@@ -521,18 +522,19 @@ priv fn settle(r: Reference, on: Lattice, home: f64, move free: Vec<Loose>, move
             out = []
             near = move again
         }
-        if left.len() == 0 { return }
+        if left.len() == 0 { return spent }
         if cap >= limit || spent + 2 * (spent - begun) > afford {
             for l in left { ends[l.at] = unsure() }
-            return
+            return spent
         }
         cap = std.num.min(limit, cap * 2)
         out = move left
     }
 }
 
-/// What becomes of points of the plane, `unit` apart, that ordinary numbers can tell apart.
-pub fn trace(points: [Cx], unit: f64, limit: u64, afford: u64, mut ends: Vec<Escape>) {
+/// What becomes of points of the plane, `unit` apart, that ordinary numbers can tell apart. Returns
+/// the steps spent on the harder ones.
+pub fn trace(points: [Cx], unit: f64, limit: u64, afford: u64, mut ends: Vec<Escape>) -> u64 {
     let work: Vec<Loose> = []
     for at in 0..points.len() {
         if !in_body(points[at]) { work.push(Loose { at, c: points[at], unit }) }
@@ -541,7 +543,7 @@ pub fn trace(points: [Cx], unit: f64, limit: u64, afford: u64, mut ends: Vec<Esc
     finish(work, std.num.min(limit, HASTE), mut ends, mut late)
     if limit <= HASTE {
         for l in late { ends[l.at] = unsure() }
-        return
+        return 0
     }
     let none: Vec<Loose> = []
     settle(Reference.none(), Lattice { left: 0.0, top: 0.0, pixel: 0.0, exponent: 0.0 }, 0.0, move late, move none, limit, afford, mut ends)
@@ -557,10 +559,11 @@ pub const TILE_WIDE: u64 = 260
 @derive(Copy)
 pub struct TileWork { pub level: u64, pub limit: u64, pub deep: bool, pub x: f64, pub y: f64, pub aim_x: f64, pub aim_y: f64, pub afford: u64 = AFFORDED }
 
-/// What drawing it taught: how many pixels it ran out of time on, and the pixel on the edge of the set nearest the aim, if any, with
+/// What drawing it taught: how many pixels it ran out of time on, whether it took more than a
+/// tile can usually afford, and the pixel on the edge of the set nearest the aim, if any, with
 /// how much nearer a filament would have had to be to count the same.
 @derive(Copy)
-pub struct TileNews { pub unsure: u64, pub slow: f64, pub edge: Option<Cx> }
+pub struct TileNews { pub unsure: u64, pub heavy: bool = false, pub slow: f64, pub edge: Option<Cx> }
 
 /// Draws a tile.
 pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> TileNews {
@@ -572,6 +575,7 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
     let pixel = 4.0 / TILE.to_f64()
     let left = work.x + (0.5 - APRON.to_f64()) * pixel
     let top = work.y + 4.0 - (0.5 - APRON.to_f64()) * pixel
+    let spent: u64 = 0
     if work.deep {
         if reference.orbit.len() < 2 { return none }
         let most = std.f64.max(std.f64.abs(work.x), std.f64.abs(work.y)) + 5.0
@@ -581,17 +585,17 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
         let on = Lattice { left, top, pixel, exponent: e }
         let all = [Loose { at, c: reference.c.add(on.offset(at).scale(size)), unit: pixel * size } for at in 0..count]
         let strayed: Vec<Loose> = []
-        settle(reference, on, HOME, move strayed, move all, work.limit, work.afford, mut ends)
+        spent = settle(reference, on, HOME, move strayed, move all, work.limit, work.afford, mut ends)
     } else {
         let size = std.f64.exp2(-work.level.to_f64())
         let unit = pixel * size
         let x0 = work.x + (0.5 - APRON.to_f64()) * unit
         let y0 = work.y + 4.0 * size - (0.5 - APRON.to_f64()) * unit
         let points = [Cx { re: x0 + (at % TILE_WIDE).to_f64() * unit, im: y0 - (at / TILE_WIDE).to_f64() * unit } for at in 0..count]
-        trace(points, unit, work.limit, work.afford, mut ends)
+        spent = trace(points, unit, work.limit, work.afford, mut ends)
     }
     let palette = mandelbrot_palette()
-    let news = none
+    let news = TileNews { heavy: spent > AFFORDED, ..none }
     let nearest = 1e18
     // The smooth rims of bulbs take ever longer to tell and show ever less. Filaments, where points
     // leave soon, have something new at every depth, so those are the edge to head for.

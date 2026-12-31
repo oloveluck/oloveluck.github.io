@@ -141,7 +141,7 @@ pub fn site_forget(reference: u64) -> bool { std.hot.try_box_drop<loveluck.Refer
 /// Draws a tile, and writes what `site_drawn` wants to know. Needs no other state.
 @export("site_draw")
 pub fn site_draw(reference: u64, tile: [f64], mut news: [f64], mut out: [u8]) -> u32 {
-    if tile.len() < TILE_WORDS || news.len() < 5 { return 0u32 }
+    if tile.len() < TILE_WORDS || news.len() < 6 { return 0u32 }
     let work = loveluck.TileWork {
         level: tile[1].to_u64(), limit: tile[2].to_u64(), deep: tile[3] == 1.0,
         x: tile[4], y: tile[5], aim_x: tile[6], aim_y: tile[7], afford: tile[11].to_u64(),
@@ -162,18 +162,19 @@ pub fn site_draw(reference: u64, tile: [f64], mut news: [f64], mut out: [u8]) ->
         news[3] = p.im
     }
     news[4] = learned.slow
+    news[5] = if learned.heavy { 1.0 } else { 0.0 }
     1u32
 }
 
 /// Tells slot `slot` that tile `id` is drawn.
 @export("site_drawn")
-pub fn site_drawn(handle: u64, slot: u32, id: u32, unsure: f64, found: f64, x: f64, y: f64, slow: f64) {
+pub fn site_drawn(handle: u64, slot: u32, id: u32, unsure: f64, found: f64, x: f64, y: f64, slow: f64, heavy: f64) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
     let i = slot.to_u64()
     if i >= s.model.stages.len() { return }
     let edge: Option<loveluck.Cx> = if found == 1.0 { .Some(loveluck.Cx { re: x, im: y }) } else { .None }
-    s.model.stages[i].done(id, loveluck.TileNews { unsure: unsure.to_u64(), slow, edge })
+    s.model.stages[i].done(id, loveluck.TileNews { unsure: unsure.to_u64(), heavy: heavy == 1.0, slow, edge })
 }
 
 /// Zooms the page's piece by `octaves` about a point. Returns whether it has one.

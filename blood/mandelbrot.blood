@@ -118,6 +118,8 @@ pub struct Mandelbrot {
     priv ref_im: Vec<u32>
     priv ref_id: u64
     priv ref_level: u64
+    /// Tiles around here take a lot of time, and are worth it.
+    priv hard: bool
     priv aim_re: Vec<u32>
     priv aim_im: Vec<u32>
     /// The aim was a tap, so keep moving it onto the edge of the set as that comes into focus.
@@ -149,7 +151,7 @@ pub fn Mandelbrot.new(width: f64, height: f64, density: f64) -> Mandelbrot {
         re: fixed_shift(none, WHOLE_RE, 0, 4), im: fixed_shift(none, WHOLE_IM, 0, 4), zoom: WHOLE_ZOOM,
         time: 0.0, tiles: [], room: std.f64.clamp(3.5 * pixels / 65536.0 + 60.0, 90.0, 460.0).to_u64(),
         wants: [], placed: [], round: 0, changed: true, ready: 0.0,
-        ref_re: [], ref_im: [], ref_id: 0, ref_level: 0,
+        ref_re: [], ref_im: [], ref_id: 0, ref_level: 0, hard: false,
         aim_re: [], aim_im: [], loose: false, aim_level: 0, dive: 0,
         rest: REST, speed: 0.0, veil: 1.0, leaving: false,
         free: false, still: 0.0, focus: Cx {}, pressed: false, strayed: 0.0, drift: Cx {},
@@ -270,8 +272,9 @@ priv fn Mandelbrot.want(mut m: Mandelbrot, level: u64, c: Cell, rank: f64) -> Op
         m.tiles[i].used = m.round
         if m.tiles[i].asked || !m.tiles[i].redo { return if m.tiles[i].shown { .Some(i) } else { .None } }
     }
-    // Drawing one again can wait for those not drawn at all.
-    m.wants.push(Want { level, re: c.re.clone(), im: c.im.clone(), rank: if found is .Some(_) { rank + 1000.0 } else { rank } })
+    // Drawing one better can wait for those that cannot be shown at all.
+    let late = if found is .Some(i) { m.tiles[i].shown } else { false }
+    m.wants.push(Want { level, re: c.re.clone(), im: c.im.clone(), rank: if late { rank + 1000.0 } else { rank } })
     match found { .Some(i) => if m.tiles[i].shown { .Some(i) } else { .None }, .None => .None }
 }
 
@@ -404,7 +407,7 @@ pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
         }
         let .Some(i) = spot else { return .None }
         m.tiles[i].asked = true
-        m.tiles[i].again = m.tiles[i].redo
+        m.tiles[i].again = m.tiles[i].redo || m.hard
         m.tiles[i].redo = false
         let afford = AFFORDED
         if m.tiles[i].again { afford *= MORE }
@@ -442,6 +445,7 @@ pub fn Mandelbrot.done(mut m: Mandelbrot, id: u32, news: TileNews) {
         m.tiles[i].slow = news.slow
         m.tiles[i].edge = if news.edge is .Some(p) { .Some(Cx { re: p.re / 64.0, im: 4.0 - p.im / 64.0 }) } else { .None }
         let level = m.tiles[i].level
+        m.hard = m.tiles[i].again && news.heavy && !m.tiles[i].poor
         if news.unsure > TILE_WIDE && !m.tiles[i].again { m.tiles[i].redo = true }
         if m.loose && level > m.aim_level && news.edge is .Some(p) {
             let (x, y) = (fixed_gap(m.aim_re, m.tiles[i].re, level), fixed_gap(m.aim_im, m.tiles[i].im, level))

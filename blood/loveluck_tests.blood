@@ -97,12 +97,12 @@ test "points of the Mandelbrot set are told from the rest" {
         Cx { re: -0.7435, im: 0.1314 }, Cx { re: -1.31, im: 0.0 }, Cx { re: 0.2501, im: 0.0 },
     ]
     let ends: Vec<Escape> = Vec.filled<Escape>(8, blank)
-    trace(points, 1e-3, 100000, AFFORDED, mut ends)
+    let _ = trace(points, 1e-3, 100000, AFFORDED, mut ends)
     let outside = [false, true, false, true, true, true, false, true]
     for i in 0..8u64 { assert ends[i].out == outside[i] }
     // One that time ran out on counts as edge.
     let hasty: Vec<Escape> = Vec.filled<Escape>(8, blank)
-    trace(points, 1e-3, 100, AFFORDED, mut hasty)
+    let _ = trace(points, 1e-3, 100, AFFORDED, mut hasty)
     assert hasty[7].out && hasty[7].away == 0.0 && !hasty[0].out && hasty[1].count == ends[1].count
     // It takes about pi over the square root of the distance to squeeze past the cusp.
     assert near(ends[7].count, std.f64.PI / 0.01, 12.0)

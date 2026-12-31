@@ -17,7 +17,7 @@ export function fill(blood, { job, width, height, samples, first, rows }) {
 }
 
 const TILE_WIDE = 260
-const NEWS_WORDS = 5
+const NEWS_WORDS = 6
 const easels = new WeakMap()
 
 // The numbers in `words` are laid out in app/exports.blood.
