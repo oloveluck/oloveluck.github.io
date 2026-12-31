@@ -506,10 +506,7 @@ priv fn Reference.find_cycle(r: Reference, p: Place, steps: u64) -> Answer {
     for period in lows(path) {
         let answer = r.cycle(p, path[steps / period * period - 1], period)
         spent += answer.spent
-        if answer.cycle is .Some(cycle) {
-            let shortest = r.shortest(p, cycle)
-            return Answer { cycle: shortest.cycle, spent: spent + shortest.spent }
-        }
+        if answer.cycle.is_some() { return Answer { spent, ..answer } }
     }
     Answer { spent }
 }
@@ -581,10 +578,14 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
         let p = Place { c: r.c.add(d), d }
         let answer = if hint is .Some(h) { r.cycle(p, h.z, h.period) } else { r.find_cycle(p, cap) }
         spent += answer.spent
-        let .Some(cycle) = answer.cycle else {
+        let .Some(any) = answer.cycle else {
             open[at] = false
             continue
         }
+        // A bulb's cycle goes round its parent's several times.
+        let shortest = r.shortest(p, any)
+        spent += shortest.spent
+        let cycle = shortest.cycle ?? any
         let (reach, took) = r.reach(p, cycle, on.pixel * scale)
         spent += took
         sure[at] = true
