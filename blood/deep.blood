@@ -27,12 +27,6 @@ priv const TURN_COST: u64 = 6
 priv const WALK_COST: u64 = 4
 /// How many times as many steps the last look for the inside takes.
 priv const LONGER: u64 = 16
-/// How near to one a cycle's pull may be before it is too close to call.
-priv const NEARLY: f64 = 0.001
-/// One in this many of the points left is put in order.
-priv const SOME: u64 = 16
-/// How many points in a row may turn out not to be inside before the search for more ends.
-priv const MISSES: u64 = 48
 priv const HUGE: f64 = 1e90
 
 /// What to do to a difference `w` and an offset `d` to skip some steps: `a w + b d`, as long as
@@ -140,12 +134,6 @@ priv struct Loose {
     slope: Cx = Cx {}
     unit: f64
     n: u64 = 0
-}
-
-/// How fast a point moves with its pixel, squared.
-priv fn Loose.stir(l: Loose) -> f64 {
-    let size = l.slope.norm()
-    if size < 1e300 { size } else { 1e300 }
 }
 
 priv enum Fate { Out(Escape), In, Free(Loose), Unsure }
@@ -521,18 +509,13 @@ priv fn Reference.returning(r: Reference, p: Place, start: Cx, period: u64) -> A
         if !(size > 1e-20) || !(size < 1e200) || end.z.abs() > 30.0 { return Answer { spent } }
         let step = Cx { re: (off.re * by.re + off.im * by.im) / size, im: (off.im * by.re - off.re * by.im) / size }
         z = z.sub(step)
-        // It goes on until rounding is all that is left of a step: the proof that a cycle is there
-        // asks for the last step to be as small as it gets. Until then each step is far smaller than
-        // the one before, so one that is not, and is small, is the last.
-        let small = step.abs() <= 1e-9 * z.abs() && step.abs() > before / 1000.0
-        let settled = step.abs() <= 1e-13 * z.abs() + 1e-300 || small || step.abs() <= 1e-4 * z.abs() && step.abs() > before / 2.0
+        // On small copies of the set rounding is all that is left of a step long before that.
+        let settled = step.abs() <= 1e-9 * z.abs() + 1e-300 || step.abs() <= 1e-4 * z.abs() && step.abs() > before / 2.0
         if settled {
             return Answer { cycle: .Some(Cycle { z, period, pull: end.grown, slack: step.abs() }), spent }
         }
         // Far off it would be another cycle's, and going nowhere it is none's. Nor is a start that
-        // has to move this far anywhere near one, and one that plainly drives points away is not
-        // worth finding: all that is asked for here pulls them in.
-        if round > 1 && end.grown.norm() > 1.5 { return Answer { spent } }
+        // has to move this far anywhere near one.
         if z.norm() > 9.0 || round == 1 && step.norm() > 0.0625 || round > 5 && step.abs() > before / 2.0 { return Answer { spent } }
         before = step.abs()
     }
@@ -560,33 +543,17 @@ priv fn Reference.shortest(r: Reference, p: Place, cycle: Cycle) -> Answer {
     Answer { cycle: .Some(cycle), spent }
 }
 
-/// A cycle that surely pulls its point in, and how it changes around there.
-@derive(Copy)
-priv struct Found { cycle: Cycle, drift: Drift }
-
-/// The cycle of `period` near `start`, if it is proven to be there and to pull points in. A shorter
-/// one that it goes round several times, as a bulb's does its parent's, is not that.
-priv fn Reference.attractor(r: Reference, p: Place, start: Cx, period: u64) -> (Option<Found>, u64) {
-    let answer = r.cycle(p, start, period)
-    let .Some(any) = answer.cycle else { return (.None, answer.spent) }
-    let shortest = r.shortest(p, any)
-    let cycle = shortest.cycle ?? any
-    let drift = r.drift(p, cycle)
-    let spent = answer.spent + shortest.spent + cycle.period
-    (if proven(cycle, drift) { .Some(Found { cycle, drift }) } else { .None }, spent)
-}
-
 /// The cycle the point falls into, looked for from where it has got to after `steps` steps.
-priv fn Reference.find_cycle(r: Reference, p: Place, steps: u64) -> (Option<Found>, u64) {
+priv fn Reference.find_cycle(r: Reference, p: Place, steps: u64) -> Answer {
     let path = r.path(p, steps)
-    if path.len() < steps { return (.None, path.len()) }
+    if path.len() < steps { return Answer { spent: path.len() } }
     let spent = steps
     for period in lows(path) {
-        let (found, took) = r.attractor(p, path[steps / period * period - 1], period)
-        spent += took
-        if found.is_some() { return (found, spent) }
+        let answer = r.cycle(p, path[steps / period * period - 1], period)
+        spent += answer.spent
+        if answer.cycle.is_some() { return Answer { spent, ..answer } }
     }
-    (.None, spent)
+    Answer { spent }
 }
 
 /// How `z` answers to a nudge of the start of its cycle (`a`) and of the point itself (`c`), and how
@@ -621,15 +588,10 @@ priv fn Reference.drift(r: Reference, p: Place, cycle: Cycle) -> Drift {
     Drift { z, pull: nudge.ac.add(nudge.aa.mul(z)), bend: nudge.aa.abs() }
 }
 
-/// Whether a cycle is surely there and surely pulls points in. Newton's last step, times how fast
-/// the pull changes along it, is how far off the pull may be; that must be small beside what the
-/// pull lacks to one, which also makes the step small enough for Kantorovich's theorem. A step
-/// counts for no less than the rounding of a whole trip round the cycle, and a pull within a
-/// thousandth of one is left undecided, since rounding along a long cycle can be worth that. So
-/// neither rounding nor a cycle that only just drives points away passes this.
+/// Whether a cycle is surely there. Newton's last step, times how fast the pull changes along it, must
+/// be small beside the slope it divided by (Kantorovich's theorem). Rounding alone never passes this.
 priv fn proven(cycle: Cycle, drift: Drift) -> bool {
-    let slack = std.f64.max(cycle.slack, 2e-16 * cycle.period.to_f64())
-    slack * drift.bend < 0.1 * (1.0 - NEARLY - cycle.pull.abs())
+    cycle.slack * drift.bend < 0.01 * std.f64.min(1.0, cycle.pull.sub(Cx { re: 1.0 }).abs())
 }
 
 /// How many pixels around a point that falls into `cycle` are sure to do so too. The pull maps their
@@ -785,7 +747,7 @@ priv struct Inside { sure: Vec<bool>, hints: Vec<Hint> }
 /// `known`, and what else can be learned about the inside from the points `left` in about `afford`
 /// steps, with the steps it took. What is known spreads from pixel to pixel. When it can spread no
 /// further, a new point is tried, in a scattered order, so that the first few find the large parts.
-priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: u64, patience: u64, move known: Inside) -> (Inside, u64) {
+priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: u64, move known: Inside) -> (Inside, u64) {
     // Too deep for the plain numbers used here.
     if on.exponent < -450.0 { return (move known, 0) }
     let Inside { sure, hints } = move known
@@ -793,33 +755,34 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
     let unit = on.pixel * scale
     let count = left.len()
     let stride: u64 = if count % 7919 == 0 { 7907 } else { 7919 }
-    // Inside the set a point hardly moves when its pixel does, so those that move least are asked
-    // first, one in every few of them, turn about with any at all in case that says little here. Once enough in a row are
-    // not inside, the rest are not worth asking.
-    let order: Vec<Loose> = [left[i * SOME] for i in 0..(count + SOME - 1) / SOME]
-    order.sort_by({ (a: Loose, b: Loose) -> std.Ordering => a.stir().cmp(b.stir()) })
-    let misses: u64 = 0
     let open: Vec<bool> = Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false)
     for l in left { open[l.at] = true }
     let spent: u64 = 0
     let next: u64 = 0
     let tried: u64 = 0
-    while spent < afford && (next < hints.len() || tried < 2 * count && misses < patience) {
+    while spent < afford && (next < hints.len() || tried < count) {
         let hint: Option<Hint> = if next < hints.len() { .Some(hints[next]) } else { .None }
-        let at = if hint is .Some(h) { h.at } else if tried % 2 == 0 && tried / 2 < order.len() { order[tried / 2].at } else { left[(tried / 2 * stride) % count].at }
+        let at = if hint is .Some(h) { h.at } else { left[(tried * stride) % count].at }
         if hint.is_some() { next += 1 } else { tried += 1 }
         if sure[at] || !open[at] { continue }
         let d = on.offset(at).scale(scale)
         let p = Place { c: r.c.add(d), d }
-        let (found, took) = if hint is .Some(h) { r.attractor(p, h.z, h.period) } else { r.find_cycle(p, cap) }
-        spent += took
-        let .Some(it) = found else {
+        let answer = if hint is .Some(h) { r.cycle(p, h.z, h.period) } else { r.find_cycle(p, cap) }
+        spent += answer.spent
+        let .Some(any) = answer.cycle else {
             open[at] = false
-            if hint.is_none() { misses += 1 }
             continue
         }
-        let (cycle, drift) = (it.cycle, it.drift)
-        misses = 0
+        // A bulb's cycle goes round its parent's several times.
+        let shortest = r.shortest(p, any)
+        spent += shortest.spent
+        let cycle = shortest.cycle ?? any
+        let drift = r.drift(p, cycle)
+        spent += cycle.period
+        if !proven(cycle, drift) {
+            open[at] = false
+            continue
+        }
         sure[at] = true
         // All but the smallest parts are best filled all at once. Its size in pixels is about one over this.
         let change = drift.pull.abs() * unit
@@ -882,15 +845,14 @@ priv fn Reference.settle(r: Reference, on: Lattice, home: f64, move out: Vec<Loo
     let lap = r.lap(on, home, move out, move near, cap, limit)
     if lap.left.len() + lap.back.len() == 0 { return lap }
     let all = joined(lap.left, lap.back)
-    let (inside, looked) = r.explore(on, all, cap, (lap.spent / 2 + 2_000_000) / WALK_COST, MISSES, move known)
+    let (inside, looked) = r.explore(on, all, cap, (lap.spent / 2 + 2_000_000) / WALK_COST, move known)
     let spent = lap.spent + WALK_COST * looked
     let left = [l for l in lap.left if !inside.sure[l.at]]
     let stuck = [l for l in lap.back if !inside.sure[l.at]]
     if left.len() + stuck.len() == 0 || cap >= limit || 3 * spent > afford {
-        // Before giving up, the rest get a much longer and more patient look: the large parts are
-        // among them.
+        // Before giving up, a few of the rest get a much longer look: the large parts are among them.
         let rest = joined(left, stuck)
-        let (last, took) = r.explore(on, rest, std.num.min(limit, cap * LONGER), afford / 8 / WALK_COST, 8 * MISSES, move inside)
+        let (last, took) = r.explore(on, rest, std.num.min(limit, cap * LONGER), afford / 8 / WALK_COST, move inside)
         return Lap { told: [t for t in lap.told], left: [l for l in rest if !last.sure[l.at]], back: [], spent: spent + WALK_COST * took }
     }
     let rest = r.settle(on, home, move left, move stuck, std.num.min(limit, cap * 2), limit, afford - spent, move inside)
