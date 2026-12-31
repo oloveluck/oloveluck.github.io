@@ -251,13 +251,24 @@ function connect(blood, module, text) {
       slot.gap = 16
     }
     const { canvas, ctx } = slot
-    const [width, height] = fullSize(slot, slot.wide)
-    const resized = canvas.width !== width || canvas.height !== height
-    if (resized) Object.assign(canvas, { width, height })
     const count = blood.site_layers(handle, id, layers, 5 * MOST_LAYERS) >>> 0
     const list = new Float32Array(blood.memory.buffer, layers, 5 * count)
-    const same = !resized && !slot.renewed && !slot.fading && slot.list?.length === list.length && slot.list.every((v, i) => v === list[i])
-    if (same) return
+    const still = slot.list?.length === list.length && slot.list.every((v, i) => v === list[i])
+    // However few pixels it takes to keep up while moving, a picture at rest has them all.
+    if (!still) slot.crisp = false
+    const [width, height] = fullSize(slot, slot.crisp ? MOST_PIXELS : slot.wide)
+    const resized = canvas.width !== width || canvas.height !== height
+    if (still && !resized && !slot.renewed && !slot.fading) return
+    if (resized) Object.assign(canvas, { width, height })
+    if (!still && slot.wide < MOST_PIXELS) {
+      clearTimeout(slot.later)
+      slot.later = setTimeout(() => {
+        if (slots.get(id) !== slot) return
+        slot.crisp = true
+        slot.wide = Math.min(MOST_PIXELS, slot.wide * 1.3) // perhaps it was only a hiccup
+        compose(handle, id, slot)
+      }, REST_MS)
+    }
     slot.list = list.slice()
     slot.renewed = false
     slot.fading = false
