@@ -358,7 +358,8 @@ priv fn in_body(c: Cx) -> bool {
 @derive(Copy)
 pub struct Lattice { pub left: f64, pub top: f64, pub pixel: f64, pub exponent: f64 }
 
-priv fn Lattice.offset(l: Lattice, at: u64) -> Cx {
+/// The place of the pixel `at`.
+pub fn Lattice.offset(l: Lattice, at: u64) -> Cx {
     Cx { re: l.left + (at % TILE_WIDE).to_f64() * l.pixel, im: l.top - (at / TILE_WIDE).to_f64() * l.pixel }
 }
 
