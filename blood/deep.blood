@@ -270,20 +270,25 @@ priv fn linger(work: [Loose], limit: u64, home: f64) -> Lap {
     let left: Vec<Loose> = []
     let back: Vec<Loose> = []
     let none = work.len()
-    let who: [u64; 2] = [none, none]
-    let ns: [u64; 2] = [0, 0]
+    let who: [u64; 4] = [none, none, none, none]
+    let ns: [u64; 4] = [0, 0, 0, 0]
     let next: u64 = 0
-    let zero = std.simd.f64x2.splat(0.0)
     let bail = std.simd.f64x2.splat(FAR)
     let steep = std.simd.f64x2.splat(TOO_FAST * TOO_FAST)
-    let (x, y, px, py, cx, cy, u) = (zero, zero, zero, zero, zero, zero, zero)
     let inner = std.simd.f64x2.splat(home)
+    // Where each lane is, its slope, its point and the size of its pixel.
+    let ax: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let ay: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let apx: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let apy: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let acx: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let acy: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let au: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
     let spent: u64 = 0
     loop {
-        let (ax, ay, apx, apy, acx, acy, au) = (x.to_array(), y.to_array(), px.to_array(), py.to_array(), cx.to_array(), cy.to_array(), u.to_array())
         let live = false
         let most: u64 = 1 << 40
-        for i in 0..2u64 {
+        for i in 0..4u64 {
             if who[i] == none && next < none {
                 let l = work[next]
                 who[i] = next
@@ -313,13 +318,12 @@ priv fn linger(work: [Loose], limit: u64, home: f64) -> Lap {
             most = std.num.min(most, limit.saturating_sub(ns[i]))
         }
         if !live { return Lap { told: move told, left: move left, back: move back, spent } }
-        x = std.simd.f64x2.from_array(ax)
-        y = std.simd.f64x2.from_array(ay)
-        px = std.simd.f64x2.from_array(apx)
-        py = std.simd.f64x2.from_array(apy)
-        cx = std.simd.f64x2.from_array(acx)
-        cy = std.simd.f64x2.from_array(acy)
-        u = std.simd.f64x2.from_array(au)
+        // Each step waits for the one before it, which leaves a processor idle most of the time. So
+        // two pairs of points go side by side, neither waiting for the other.
+        let (x, y, px, py) = (pair(ax, 0), pair(ay, 0), pair(apx, 0), pair(apy, 0))
+        let (cx, cy, u) = (pair(acx, 0), pair(acy, 0), pair(au, 0))
+        let (v, w, qx, qy) = (pair(ax, 2), pair(ay, 2), pair(apx, 2), pair(apy, 2))
+        let (dx, dy, t) = (pair(acx, 2), pair(acy, 2), pair(au, 2))
         let took: u64 = 0
         let gone: u32 = 0u32
         let near_home: u32 = 0u32
@@ -327,28 +331,40 @@ priv fn linger(work: [Loose], limit: u64, home: f64) -> Lap {
         while took < most {
             let xx = x * x
             let yy = y * y
+            let vv = v * v
+            let ww = w * w
             let size = xx + yy
-            gone = (bail < size).bitmask()
-            near_home = (size < inner).bitmask()
-            sharp = (steep < px * px + py * py).bitmask()
+            let other = vv + ww
+            gone = (bail < size).bitmask() | ((bail < other).bitmask() << 2u32)
+            near_home = (size < inner).bitmask() | ((other < inner).bitmask() << 2u32)
+            sharp = (steep < px * px + py * py).bitmask() | ((steep < qx * qx + qy * qy).bitmask() << 2u32)
             if (gone | near_home | sharp) != 0u32 { break }
             let x2 = x + x
             let y2 = y + y
+            let v2 = v + v
+            let w2 = w + w
             let next_px = x2 * px - y2 * py + u
+            let next_qx = v2 * qx - w2 * qy + t
             py = x2 * py + y2 * px
+            qy = v2 * qy + w2 * qx
             px = next_px
+            qx = next_qx
             y = x2 * y + cy
+            w = v2 * w + dy
             x = xx - yy + cx
+            v = vv - ww + dx
             took += 1
         }
-        spent += 2 * took
-        for i in 0..2u64 {
+        spent += 4 * took
+        for i in 0..4u64 {
+            ax[i] = if i < 2 { x.lane(i) } else { v.lane(i - 2) }
+            ay[i] = if i < 2 { y.lane(i) } else { w.lane(i - 2) }
+            apx[i] = if i < 2 { px.lane(i) } else { qx.lane(i - 2) }
+            apy[i] = if i < 2 { py.lane(i) } else { qy.lane(i - 2) }
             if who[i] == none { continue }
             ns[i] += took
             let bit = i.to_u32()
-            let l = Loose {
-                z: Cx { re: x.lane(i), im: y.lane(i) }, slope: Cx { re: px.lane(i), im: py.lane(i) }, n: ns[i], ..work[who[i]]
-            }
+            let l = Loose { z: Cx { re: ax[i], im: ay[i] }, slope: Cx { re: apx[i], im: apy[i] }, n: ns[i], ..work[who[i]] }
             if (gone >> bit) & 1u32 == 1u32 {
                 told.push(Told { at: l.at, end: escaped(l.n.to_f64(), l.z, l.slope) })
             } else if (sharp >> bit) & 1u32 == 1u32 {
@@ -362,6 +378,10 @@ priv fn linger(work: [Loose], limit: u64, home: f64) -> Lap {
         }
     }
 }
+
+/// Two neighbors out of four numbers, as one value to reckon with.
+@inline
+priv fn pair(of: [f64; 4], first: u64) -> simd<f64, 2> { std.simd.f64x2.from_array([of[first], of[first + 1]]) }
 
 /// Whether `c` is in the main cardioid or the disk beside it, which hold most of the inside.
 priv fn in_body(c: Cx) -> bool {
@@ -431,7 +451,7 @@ priv fn Reference.onward(r: Reference, p: Place, at: Walker, most: u64) -> (Walk
 priv fn Reference.walk(r: Reference, p: Place, start: Cx, steps: u64) -> Walker {
     let at = Walker { z: start, w: start }
     let n: u64 = 0
-    while n < steps && at.z.abs() < 32.0 {
+    while n < steps && at.z.norm() < 1024.0 {
         let (next, took) = r.onward(p, at, steps - n)
         at = next
         n += took
@@ -443,7 +463,7 @@ priv fn Reference.walk(r: Reference, p: Place, start: Cx, steps: u64) -> Walker 
 priv fn Reference.path(r: Reference, p: Place, steps: u64) -> Vec<Cx> {
     let path: Vec<Cx> = []
     let at = Walker { z: Cx {}, w: Cx {} }
-    while path.len() < steps && at.z.abs() < 32.0 {
+    while path.len() < steps && at.z.norm() < 1024.0 {
         let (next, _) = r.onward(p, at, 1)
         at = next
         path.push(at.z)
@@ -455,9 +475,9 @@ priv fn Reference.path(r: Reference, p: Place, steps: u64) -> Vec<Cx> {
 /// length of that is one of these.
 priv fn lows(path: [Cx]) -> Vec<u64> {
     let lows: Vec<u64> = []
-    let least = 1e9
+    let least = 1e18
     for i in 0..path.len() {
-        let size = path[i].abs()
+        let size = path[i].norm()
         if size < least {
             least = size
             lows.push(i + 1)

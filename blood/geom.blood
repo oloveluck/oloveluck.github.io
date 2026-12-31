@@ -14,6 +14,9 @@ pub fn Cx.over(a: Cx, b: Cx) -> Cx {
     let size = b.re * b.re + b.im * b.im
     Cx { re: (a.re * b.re + a.im * b.im) / size, im: (a.im * b.re - a.re * b.im) / size }
 }
+/// The square of its size, which is all that comparing sizes takes.
+@inline
+pub fn Cx.norm(a: Cx) -> f64 { a.re * a.re + a.im * a.im }
 pub fn Cx.abs(a: Cx) -> f64 { std.f64.sqrt(a.re * a.re + a.im * a.im) }
 /// The unit complex number at `angle` radians.
 pub fn Cx.unit(angle: f64) -> Cx { Cx { re: std.f64.cos(angle), im: std.f64.sin(angle) } }
