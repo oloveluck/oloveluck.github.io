@@ -182,14 +182,14 @@ priv fn Mandelbrot.half(m: Mandelbrot) -> (u64, f64) {
 }
 
 /// The point `by` halves of the view from its middle.
-priv fn Mandelbrot.point(m: Mandelbrot, by: Cx) -> (Vec<u32>, Vec<u32>) {
+pub fn Mandelbrot.point(m: Mandelbrot, by: Cx) -> (Vec<u32>, Vec<u32>) {
     let (e, f) = m.half()
     let n = e / 32 + 5
     (fixed_shift(m.re, by.re * f, e, n), fixed_shift(m.im, by.im * f, e, n))
 }
 
 /// How many halves of the view `(re, im)` is from its middle.
-priv fn Mandelbrot.place(m: Mandelbrot, re: [u32], im: [u32]) -> Cx {
+pub fn Mandelbrot.place(m: Mandelbrot, re: [u32], im: [u32]) -> Cx {
     let (e, f) = m.half()
     Cx { re: fixed_gap(re, m.re, e) / f, im: fixed_gap(im, m.im, e) / f }
 }
@@ -372,7 +372,8 @@ priv fn Mandelbrot.refer(mut m: Mandelbrot, level: u64) {
 
 /// The next tile to draw, which now counts as being drawn.
 pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
-    while m.wants.pop() is .Some(w) {
+    while m.wants.len() > 0 {
+        let w = try { m.wants.pop()? } catch { std.NotFound { .. } => return .None }
         let spot = m.find(w.level, w.re, w.im)
         if spot is .Some(i) { if m.tiles[i].asked || !m.tiles[i].redo { continue } }
         if spot.is_none() {
@@ -449,7 +450,7 @@ pub fn Mandelbrot.under(m: Mandelbrot, input: Input) -> Cx {
     Cx { re: fixed_to_f64(re) - 4.0, im: fixed_to_f64(im) - 4.0 }
 }
 
-priv fn Mandelbrot.pointed(m: Mandelbrot, input: Input) -> Cx { Cx { re: input.x * m.half_w * 2.0, im: -input.y * m.half_h * 2.0 } }
+pub fn Mandelbrot.pointed(m: Mandelbrot, input: Input) -> Cx { Cx { re: input.x * m.half_w * 2.0, im: -input.y * m.half_h * 2.0 } }
 
 /// Hands the view over to the visitor.
 priv fn Mandelbrot.let_go(mut m: Mandelbrot) {

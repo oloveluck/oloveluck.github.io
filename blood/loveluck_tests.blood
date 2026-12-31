@@ -180,7 +180,7 @@ test "long numbers add, multiply and measure" {
     let a = fixed_shift([3u32, 7u32], 0.5, 0, 6)
     assert near(fixed_to_f64(a), 3.5 + 7.0 / LIMB, 1e-15)
     for e in [0u64, 1, 31, 32, 33, 100, 1000] {
-        for x in [1.0, -1.0, 0.3, -2.75, 123456.789] {
+        for x in [1.0f64, -1.0, 0.3, -2.75, 123456.789] {
             let moved = fixed_shift(a, x, e, 40)
             if e == 0 && x < -3.0 || x > 1000.0 && e < 31 { continue }
             assert near(fixed_gap(moved, a, e), x, 1e-9 * std.f64.abs(x))
