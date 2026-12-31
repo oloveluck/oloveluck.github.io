@@ -111,13 +111,13 @@ pub fn Stage.done(mut s: Stage, serial: u64) { s.piece = (move s.piece).done(ser
 
 pub fn Stage.unsettled(s: Stage) -> bool { s.piece.unsettled() }
 
-/// Runs part of the way to a picture worth stopping on.
 /// Runs ahead to where the piece is worth looking at.
 pub fn Stage.run_ahead(mut s: Stage) {
     let start = s.piece.head_start()
     while s.time < start { s.step(RUN_AHEAD_DT, loveluck.Input {}) }
 }
 
+/// Runs part of the way to a picture worth stopping on.
 pub fn Stage.settle(mut s: Stage) {
     let batch = if s.grid is .Some(_) { PIXELS_PER_TICK } else { LINES_PER_TICK }
     for _ in 0..std.num.min(batch, s.left) {
