@@ -27,6 +27,8 @@ priv const TURN_COST: u64 = 6
 priv const WALK_COST: u64 = 4
 /// How many times as many steps the last look for the inside takes.
 priv const LONGER: u64 = 16
+/// One in this many of the points left is put in order.
+priv const SOME: u64 = 16
 /// How many points in a row may turn out not to be inside before the search for more ends.
 priv const MISSES: u64 = 48
 priv const HUGE: f64 = 1e90
@@ -524,7 +526,9 @@ priv fn Reference.returning(r: Reference, p: Place, start: Cx, period: u64) -> A
             return Answer { cycle: .Some(Cycle { z, period, pull: end.grown, slack: step.abs() }), spent }
         }
         // Far off it would be another cycle's, and going nowhere it is none's. Nor is a start that
-        // has to move this far anywhere near one.
+        // has to move this far anywhere near one, and one that plainly drives points away is not
+        // worth finding: all that is asked for here pulls them in.
+        if round > 1 && end.grown.norm() > 1.5 { return Answer { spent } }
         if z.norm() > 9.0 || round == 1 && step.norm() > 0.0625 || round > 5 && step.abs() > before / 2.0 { return Answer { spent } }
         before = step.abs()
     }
@@ -765,9 +769,9 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
     let count = left.len()
     let stride: u64 = if count % 7919 == 0 { 7907 } else { 7919 }
     // Inside the set a point hardly moves when its pixel does, so those that move least are asked
-    // first, turn about with any at all in case that says little here. Once enough in a row are
+    // first, one in every few of them, turn about with any at all in case that says little here. Once enough in a row are
     // not inside, the rest are not worth asking.
-    let order: Vec<Loose> = [l for l in left]
+    let order: Vec<Loose> = [left[i * SOME] for i in 0..(count + SOME - 1) / SOME]
     order.sort_by({ (a: Loose, b: Loose) -> std.Ordering => a.stir().cmp(b.stir()) })
     let misses: u64 = 0
     let open: Vec<bool> = Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false)
@@ -777,7 +781,7 @@ priv fn Reference.explore(r: Reference, on: Lattice, left: [Loose], cap: u64, af
     let tried: u64 = 0
     while spent < afford && (next < hints.len() || tried < 2 * count && misses < MISSES) {
         let hint: Option<Hint> = if next < hints.len() { .Some(hints[next]) } else { .None }
-        let at = if hint is .Some(h) { h.at } else if tried % 2 == 0 { order[tried / 2].at } else { left[(tried / 2 * stride) % count].at }
+        let at = if hint is .Some(h) { h.at } else if tried % 2 == 0 && tried / 2 < order.len() { order[tried / 2].at } else { left[(tried / 2 * stride) % count].at }
         if hint.is_some() { next += 1 } else { tried += 1 }
         if sure[at] || !open[at] { continue }
         let d = on.offset(at).scale(scale)
