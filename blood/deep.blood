@@ -11,8 +11,8 @@ priv const SLACK: f64 = 6e-8
 priv const ALONE: f64 = 1e-15
 /// When one comes this near zero (squared) its difference is tiny again, and leaps pay again.
 priv const HOME: f64 = 1e-8
-/// Steps before it is worth watching for points that never escape.
-priv const HASTE: u64 = 400
+/// Steps before it is worth looking for points that never escape.
+priv const HASTE: u64 = 600
 /// Single steps, for all its points together, that a tile can usually afford.
 pub const AFFORDED: u64 = 100_000_000
 /// Leaps and steps that one point may take beside the reference in one go, and what each costs in
@@ -128,11 +128,6 @@ priv struct Loose {
     slope: Cx = Cx {}
     unit: f64
     n: u64 = 0
-    /// To tell the inside: where it was held for comparison, how much a nudge to it has shrunk
-    /// since, and the step at which to hold it anew.
-    held: Cx = Cx {}
-    shrunk: Cx = Cx { re: 1.0 }
-    mark: u64 = 0
 }
 
 priv enum Fate { Out(Escape), In, Free(Loose), Unsure }
@@ -162,7 +157,7 @@ priv fn power(e: f64) -> f64 { if e < -1000.0 { 0.0 } else { std.f64.exp2(e) } }
 /// Follows the point `offset * 2^exponent` away from the reference, until ordinary numbers will do.
 /// It starts at zero or, if `l` has been under way, wherever near zero that has come to. `pixel` is
 /// scaled like `offset`. A leap or a step takes a turn, which are counted in `spent`.
-priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponent: f64, limit: u64, mut spent: u64) -> Fate {
+priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponent: f64, limit: u64, turns: u64, mut spent: u64) -> Fate {
     let d = offset
     let u = pixel
     let e = exponent
@@ -184,12 +179,9 @@ priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponen
     let s = power(e)
     let last = r.orbit.len() - 1
     let rows = r.rows.len()
-    let held = l.held
-    let shrunk = l.shrunk
-    let mark = std.num.max(16, l.mark)
     let turn: u64 = 0
     defer { spent += turn }
-    while n < limit && turn < TURNS {
+    while n < limit && turn < turns {
         turn += 1
         let dz = w.scale(s)
         let near = dz.re * dz.re + dz.im * dz.im
@@ -214,14 +206,12 @@ priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponen
         if found {
             w = leap.a.mul(w).add(leap.b.mul(d))
             p = leap.a.mul(p).add(leap.b.scale(u))
-            shrunk = shrunk.mul(leap.a)
             m += length
             n += length
         } else {
             let z0 = r.orbit[m]
             let twice = z0.add(dz).scale(2.0)
             p = twice.mul(p).add(Cx { re: u })
-            shrunk = shrunk.mul(twice)
             w = z0.scale(2.0).add(dz).mul(w).add(d)
             m += 1
             n += 1
@@ -243,7 +233,7 @@ priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponen
         let off = step.re * step.re + step.im * step.im
         if size > FAR { return .Out(escaped(n.to_f64(), z, p.scale(s))) }
         if off > ALONE {
-            return .Free(Loose { z, slope: p.scale(s), n, held, shrunk, mark, ..l })
+            return .Free(Loose { z, slope: p.scale(s), n, ..l })
         }
         if size < off || m >= last {
             // Nearer to the start of the reference than to where it is now: begin it again.
@@ -251,120 +241,25 @@ priv fn Reference.follow(r: Reference, l: Loose, offset: Cx, pixel: f64, exponen
             w = z.scale(1.0 / s)
             m = 0
         }
-        let back = z.sub(held)
-        if back.re * back.re + back.im * back.im < 1e-6 * (held.re * held.re + held.im * held.im)
-            && shrunk.re * shrunk.re + shrunk.im * shrunk.im < 0.25 { return .In }
-        if n >= mark {
-            mark = n * 2
-            held = z
-            shrunk = Cx { re: 1.0 }
-        }
     }
     .Unsure
 }
 
-/// Finishes pixels with ordinary numbers, two at a time, in at most `patience` steps each. Those
-/// that need more are added to `late`, as far as they got.
-priv fn finish(work: [Loose], patience: u64, mut ends: Vec<Escape>, mut late: Vec<Loose>) {
-    let who: [u64; 2] = [work.len(), work.len()]
-    let ns: [u64; 2] = [0, 0]
-    let next: u64 = 0
-    let zero = std.simd.f64x2.splat(0.0)
-    let bail = std.simd.f64x2.splat(FAR)
-    let (x, y, px, py, cx, cy, u) = (zero, zero, zero, zero, zero, zero, zero)
-    while true {
-        let (ax, ay, apx, apy, acx, acy, au) = (x.to_array(), y.to_array(), px.to_array(), py.to_array(), cx.to_array(), cy.to_array(), u.to_array())
-        let live = false
-        for i in 0..2u64 {
-            if who[i] < work.len() { live = true; continue }
-            if next < work.len() {
-                let l = work[next]
-                who[i] = next
-                next += 1
-                ns[i] = 0
-                ax[i] = l.z.re
-                ay[i] = l.z.im
-                apx[i] = l.slope.re
-                apy[i] = l.slope.im
-                acx[i] = l.c.re
-                acy[i] = l.c.im
-                au[i] = l.unit
-                live = true
-            } else {
-                ax[i] = 0.0
-                ay[i] = 0.0
-                apx[i] = 0.0
-                apy[i] = 0.0
-                acx[i] = 0.0
-                acy[i] = 0.0
-                au[i] = 0.0
-            }
-        }
-        if !live { return }
-        x = std.simd.f64x2.from_array(ax)
-        y = std.simd.f64x2.from_array(ay)
-        px = std.simd.f64x2.from_array(apx)
-        py = std.simd.f64x2.from_array(apy)
-        cx = std.simd.f64x2.from_array(acx)
-        cy = std.simd.f64x2.from_array(acy)
-        u = std.simd.f64x2.from_array(au)
-        let most = patience
-        for i in 0..2u64 { if who[i] < work.len() { most = std.num.min(most, patience - ns[i]) } }
-        let took: u64 = 0
-        let gone: u32 = 0u32
-        while took < most {
-            let xx = x * x
-            let yy = y * y
-            gone = (bail < xx + yy).bitmask()
-            if gone != 0u32 { break }
-            let x2 = x + x
-            let y2 = y + y
-            let next_px = x2 * px - y2 * py + u
-            py = x2 * py + y2 * px
-            px = next_px
-            y = x2 * y + cy
-            x = xx - yy + cx
-            took += 1
-        }
-        for i in 0..2u64 {
-            if who[i] >= work.len() { continue }
-            ns[i] += took
-            let l = work[who[i]]
-            if (gone >> i.to_u32()) & 1u32 == 1u32 {
-                ends[l.at] = escaped((l.n + ns[i]).to_f64(), Cx { re: x.lane(i), im: y.lane(i) }, Cx { re: px.lane(i), im: py.lane(i) })
-                who[i] = work.len()
-            } else if ns[i] >= patience {
-                late.push(Loose {
-                    z: Cx { re: x.lane(i), im: y.lane(i) }, slope: Cx { re: px.lane(i), im: py.lane(i) }, n: l.n + ns[i], ..l
-                })
-                who[i] = work.len()
-            }
-        }
-    }
-}
-
-/// Goes on with the pixels that `finish` gave up on, watching for those that never will escape:
-/// one that comes back close to where it was, with everything around it drawn closer, is caught.
-/// Those undecided after `limit` steps are added to `left`, and those that come within `home`
-/// (squared) of zero to `back`. Returns the steps taken, over all of them.
+/// Goes on with points in ordinary numbers, two at a time. Those undecided after `limit` steps are
+/// added to `left`, and those that come within `home` (squared) of zero to `back`. Returns the
+/// steps taken, over all of them.
 priv fn linger(work: [Loose], limit: u64, home: f64, mut ends: Vec<Escape>, mut left: Vec<Loose>, mut back: Vec<Loose>) -> u64 {
     let none = work.len()
     let who: [u64; 2] = [none, none]
     let ns: [u64; 2] = [0, 0]
-    let marks: [u64; 2] = [0, 0]
     let next: u64 = 0
     let zero = std.simd.f64x2.splat(0.0)
     let bail = std.simd.f64x2.splat(FAR)
-    let close = std.simd.f64x2.splat(1e-6)
-    let quarter = std.simd.f64x2.splat(0.25)
     let (x, y, px, py, cx, cy, u) = (zero, zero, zero, zero, zero, zero, zero)
-    // Where each was held for comparison, and how much a nudge to it has shrunk since.
-    let (hx, hy, qx, qy) = (zero, zero, zero, zero)
     let inner = std.simd.f64x2.splat(home)
     let spent: u64 = 0
     loop {
         let (ax, ay, apx, apy, acx, acy, au) = (x.to_array(), y.to_array(), px.to_array(), py.to_array(), cx.to_array(), cy.to_array(), u.to_array())
-        let (ahx, ahy, aqx, aqy) = (hx.to_array(), hy.to_array(), qx.to_array(), qy.to_array())
         let live = false
         let most: u64 = 1 << 40
         for i in 0..2u64 {
@@ -373,11 +268,6 @@ priv fn linger(work: [Loose], limit: u64, home: f64, mut ends: Vec<Escape>, mut 
                 who[i] = next
                 next += 1
                 ns[i] = l.n
-                marks[i] = l.mark
-                ahx[i] = l.held.re
-                ahy[i] = l.held.im
-                aqx[i] = l.shrunk.re
-                aqy[i] = l.shrunk.im
                 ax[i] = l.z.re
                 ay[i] = l.z.im
                 apx[i] = l.slope.re
@@ -387,8 +277,8 @@ priv fn linger(work: [Loose], limit: u64, home: f64, mut ends: Vec<Escape>, mut 
                 au[i] = l.unit
             }
             if who[i] == none {
-                // Nothing left for this lane: wait at a place that neither escapes, comes home nor
-                // is caught. A half squared and a quarter is a half.
+                // Nothing left for this lane: wait at a place that neither escapes nor comes
+                // home. A half squared and a quarter is a half.
                 ax[i] = 0.5
                 ay[i] = 0.0
                 apx[i] = 0.0
@@ -396,21 +286,10 @@ priv fn linger(work: [Loose], limit: u64, home: f64, mut ends: Vec<Escape>, mut 
                 acx[i] = 0.25
                 acy[i] = 0.0
                 au[i] = 0.0
-                ahx[i] = 0.0
-                ahy[i] = 0.0
-                aqx[i] = 0.0
-                aqy[i] = 0.0
                 continue
             }
             live = true
-            if ns[i] >= marks[i] {
-                marks[i] = ns[i] + ns[i] / 2 + 64
-                ahx[i] = ax[i]
-                ahy[i] = ay[i]
-                aqx[i] = 1.0
-                aqy[i] = 0.0
-            }
-            most = std.num.min(most, std.num.min(marks[i], limit).saturating_sub(ns[i]))
+            most = std.num.min(most, limit.saturating_sub(ns[i]))
         }
         if !live { return spent }
         x = std.simd.f64x2.from_array(ax)
@@ -420,14 +299,8 @@ priv fn linger(work: [Loose], limit: u64, home: f64, mut ends: Vec<Escape>, mut 
         cx = std.simd.f64x2.from_array(acx)
         cy = std.simd.f64x2.from_array(acy)
         u = std.simd.f64x2.from_array(au)
-        hx = std.simd.f64x2.from_array(ahx)
-        hy = std.simd.f64x2.from_array(ahy)
-        qx = std.simd.f64x2.from_array(aqx)
-        qy = std.simd.f64x2.from_array(aqy)
-        let near = (hx * hx + hy * hy) * close
         let took: u64 = 0
         let gone: u32 = 0u32
-        let caught: u32 = 0u32
         let near_home: u32 = 0u32
         while took < most {
             let xx = x * x
@@ -441,33 +314,17 @@ priv fn linger(work: [Loose], limit: u64, home: f64, mut ends: Vec<Escape>, mut 
             let next_px = x2 * px - y2 * py + u
             py = x2 * py + y2 * px
             px = next_px
-            let next_qx = x2 * qx - y2 * qy
-            qy = x2 * qy + y2 * qx
-            qx = next_qx
             y = x2 * y + cy
             x = xx - yy + cx
             took += 1
-            let bx = x - hx
-            let by = y - hy
-            caught = (bx * bx + by * by < near).bitmask()
-            if caught != 0u32 {
-                caught = caught & (qx * qx + qy * qy < quarter).bitmask()
-                if caught != 0u32 { break }
-            }
         }
         spent += 2 * took
         for i in 0..2u64 {
             if who[i] == none { continue }
             ns[i] += took
             let bit = i.to_u32()
-            if (caught >> bit) & 1u32 == 1u32 {
-                who[i] = none
-                continue
-            }
             let l = Loose {
-                z: Cx { re: x.lane(i), im: y.lane(i) }, slope: Cx { re: px.lane(i), im: py.lane(i) }, n: ns[i],
-                held: Cx { re: hx.lane(i), im: hy.lane(i) }, shrunk: Cx { re: qx.lane(i), im: qy.lane(i) }, mark: marks[i],
-                ..work[who[i]]
+                z: Cx { re: x.lane(i), im: y.lane(i) }, slope: Cx { re: px.lane(i), im: py.lane(i) }, n: ns[i], ..work[who[i]]
             }
             if (gone >> bit) & 1u32 == 1u32 {
                 ends[l.at] = escaped(l.n.to_f64(), l.z, l.slope)
@@ -585,7 +442,7 @@ priv fn Reference.cycle(r: Reference, start: Cx, c: Cx, d: Cx, period: u64, mut 
 /// point also tells how far around it is sure to be inside. Returns the steps spent.
 priv fn fill_inside(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: u64, mut sure: Vec<bool>, mut known: Vec<u64>) -> u64 {
     let scale = power(on.exponent)
-    // Too deep for the plain numbers used here; the other way of telling still works.
+    // Too deep for the plain numbers used here.
     if on.exponent < -450.0 { return 0 }
     let spent: u64 = 0
     let missed: u64 = 0
@@ -667,20 +524,22 @@ priv fn fill_inside(r: Reference, on: Lattice, left: [Loose], cap: u64, afford: 
 priv fn settle(r: Reference, on: Lattice, home: f64, move free: Vec<Loose>, move back: Vec<Loose>, limit: u64, afford: u64, mut ends: Vec<Escape>) -> u64 {
     let out = move free
     let near = move back
-    let cap = HASTE * 2
+    let cap = HASTE
     let spent: u64 = 0
     let sure: Vec<bool> = Vec.filled<bool>(TILE_WIDE * TILE_WIDE, false)
     let known: Vec<u64> = []
     loop {
         let begun = spent
         let left: Vec<Loose> = []
+        // Those that never strayed from the reference, to be followed for longer from where they began.
+        let stuck: Vec<Loose> = []
         while out.len() + near.len() > 0 {
             let turns: u64 = 0
             for l in near {
-                match r.follow(l, on.offset(l.at), on.pixel, on.exponent, limit, mut turns) {
+                match r.follow(l, on.offset(l.at), on.pixel, on.exponent, limit, TURNS * (cap / HASTE), mut turns) {
                     .Out(end) => { ends[l.at] = end }
                     .In => {}
-                    .Unsure => { ends[l.at] = unsure() }
+                    .Unsure => stuck.push(l)
                     .Free(l) => out.push(l)
                 }
             }
@@ -689,21 +548,24 @@ priv fn settle(r: Reference, on: Lattice, home: f64, move free: Vec<Loose>, move
             out = []
             near = move again
         }
-        if left.len() > 0 {
+        if left.len() + stuck.len() > 0 {
             // Nothing takes longer than what never leaves, so look for that before going on.
             let most = (spent - begun) / 4 + 200_000
-            spent += WALK_COST * fill_inside(r, on, left, cap, most / WALK_COST, mut sure, mut known)
-            let rest: Vec<Loose> = []
-            for l in left { if !sure[l.at] { rest.push(l) } }
-            left = move rest
+            let all: Vec<Loose> = [l for l in left]
+            for l in stuck { all.push(l) }
+            spent += WALK_COST * fill_inside(r, on, all, cap, most / WALK_COST, mut sure, mut known)
+            left = [l for l in left if !sure[l.at]]
+            stuck = [l for l in stuck if !sure[l.at]]
         }
-        if left.len() == 0 { return spent }
+        if left.len() + stuck.len() == 0 { return spent }
         if cap >= limit || spent + 2 * (spent - begun) > afford {
             for l in left { ends[l.at] = unsure() }
+            for l in stuck { ends[l.at] = unsure() }
             return spent
         }
         cap = std.num.min(limit, cap * 2)
         out = move left
+        near = move stuck
     }
 }
 
@@ -714,14 +576,8 @@ pub fn trace(points: [Cx], unit: f64, limit: u64, afford: u64, mut ends: Vec<Esc
     for at in 0..points.len() {
         if !in_body(points[at]) { work.push(Loose { at, c: points[at], unit }) }
     }
-    let late: Vec<Loose> = []
-    finish(work, std.num.min(limit, HASTE), mut ends, mut late)
-    if limit <= HASTE {
-        for l in late { ends[l.at] = unsure() }
-        return 0
-    }
     let none: Vec<Loose> = []
-    settle(Reference.none(), Lattice { left: 0.0, top: 0.0, pixel: unit, exponent: 0.0 }, 0.0, move late, move none, limit, afford, mut ends)
+    settle(Reference.none(), Lattice { left: 0.0, top: 0.0, pixel: unit, exponent: 0.0 }, 0.0, move work, move none, limit, afford, mut ends)
 }
 
 /// Pixels across a tile, and the extra ones around it that hide the seams.
