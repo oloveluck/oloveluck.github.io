@@ -524,7 +524,7 @@ priv fn Reference.returning(r: Reference, p: Place, start: Cx, period: u64) -> A
         }
         // Far off it would be another cycle's, and going nowhere it is none's. Nor is a start that
         // has to move this far anywhere near one.
-        if z.norm() > 9.0 || round == 1 && step.norm() > 0.0625 || round > 2 && step.abs() > before / 2.0 { return Answer { spent } }
+        if z.norm() > 9.0 || round == 1 && step.norm() > 0.0625 || round > 5 && step.abs() > before / 2.0 { return Answer { spent } }
         before = step.abs()
     }
     Answer { spent: 12 * period }
