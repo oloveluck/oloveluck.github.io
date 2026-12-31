@@ -14,8 +14,11 @@ priv const PATIENCE: u64 = 2500
 /// Steps before it is worth watching for points that never escape.
 priv const HASTE: u64 = 400
 /// Steps, and turns with a reference, that a tile can afford for the points that take longest.
-priv const AFFORDED: u64 = 150_000_000
-priv const AFFORDED_TURNS: u64 = 40_000_000
+priv const AFFORDED: u64 = 80_000_000
+priv const AFFORDED_TURNS: u64 = 20_000_000
+/// How far (squared) the surroundings of a point must have shrunk to call it inside unproven. Right
+/// at the rim they swing about, and a mark nearer 1 makes a pattern of that.
+priv const SURELY: f64 = 0.01
 priv const HUGE: f64 = 1e90
 
 /// What to do to a difference `w` and an offset `d` to skip some steps: `a w + b d`, as long as
@@ -116,7 +119,7 @@ pub fn Reference.prepare(mut r: Reference, span: f64) {
 
 /// Where a pixel is when it leaves the reference behind.
 @derive(Copy)
-priv struct Loose { at: u64, c: Cx, z: Cx, slope: Cx, unit: f64, n: u64, pub inward: bool = false }
+priv struct Loose { at: u64, c: Cx, z: Cx, slope: Cx, unit: f64, n: u64, inward: bool = false }
 
 priv enum Fate { Out(Escape), In, Free(Loose), Unsure }
 
@@ -232,7 +235,7 @@ priv fn Reference.follow(r: Reference, offset: Cx, pixel: f64, exponent: f64, li
         }
     }
     // Out of time. What was still being drawn together would very likely have stayed.
-    if shrunk.re * shrunk.re + shrunk.im * shrunk.im < 1.0 { .In } else { .Unsure }
+    if shrunk.re * shrunk.re + shrunk.im * shrunk.im < SURELY { .In } else { .Unsure }
 }
 
 /// Finishes pixels with ordinary numbers, two at a time, in at most `patience` steps each. Those
@@ -428,7 +431,7 @@ priv fn linger(work: [Loose], limit: u64, mut ends: Vec<Escape>, mut left: Vec<L
             } else if ns[i] >= limit {
                 left.push(Loose {
                     z: Cx { re: x.lane(i), im: y.lane(i) }, slope: Cx { re: px.lane(i), im: py.lane(i) }, n: ns[i],
-                    inward: qx.lane(i) * qx.lane(i) + qy.lane(i) * qy.lane(i) < 1.0, ..work[who[i]]
+                    inward: qx.lane(i) * qx.lane(i) + qy.lane(i) * qy.lane(i) < SURELY, ..work[who[i]]
                 })
                 who[i] = none
             }
@@ -476,14 +479,15 @@ pub const TILE_WIDE: u64 = 260
 pub struct TileWork { pub level: u64, pub limit: u64, pub deep: bool, pub x: f64, pub y: f64, pub aim_x: f64, pub aim_y: f64 }
 
 /// What drawing it taught: how many pixels escaped only near the end of the time allowed, how
-/// many it ran out of time on, and the pixel on the edge of the set nearest the aim, if any.
+/// many it ran out of time on, and the pixel on the edge of the set nearest the aim, if any, with
+/// how much nearer a filament would have had to be to count the same.
 @derive(Copy)
-pub struct TileNews { pub late: u64, pub unsure: u64, pub edge: Option<Cx> }
+pub struct TileNews { pub late: u64, pub unsure: u64, pub slow: f64, pub edge: Option<Cx> }
 
 /// Draws a tile.
 pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> TileNews {
     let count = TILE_WIDE * TILE_WIDE
-    let none = TileNews { late: 0, unsure: 0, edge: .None }
+    let none = TileNews { late: 0, unsure: 0, slow: 1.0, edge: .None }
     if out.len() < count * 4 { return none }
     let blank = Escape { out: false, count: 0.0, light: 1.0, away: 1e9 }
     let ends: Vec<Escape> = Vec.filled<Escape>(count, blank)
@@ -498,7 +502,7 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
         let loose: Vec<Loose> = []
         for at in 0..count {
             let d = Cx { re: left + (at % TILE_WIDE).to_f64() * pixel, im: top - (at / TILE_WIDE).to_f64() * pixel }
-            match reference.follow(d, pixel, e, work.limit, 300 + work.limit / 32, false, at) {
+            match reference.follow(d, pixel, e, work.limit, 250 + work.limit / 64, false, at) {
                 .Out(end) => { ends[at] = end }
                 .In => {}
                 .Unsure => { ends[at] = unsure() }
@@ -507,7 +511,7 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
         }
         let late: Vec<Loose> = []
         finish(loose, PATIENCE, mut ends, mut late)
-        let turns = std.num.max(1000, AFFORDED_TURNS / std.num.max(1, late.len()))
+        let turns = std.num.max(500, AFFORDED_TURNS / std.num.max(1, late.len()))
         for l in late {
             let d = Cx { re: left + (l.at % TILE_WIDE).to_f64() * pixel, im: top - (l.at / TILE_WIDE).to_f64() * pixel }
             match reference.follow(d, pixel, e, work.limit, turns, true, l.at) {
@@ -529,7 +533,7 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
     let nearest = 1e18
     // The smooth rims of bulbs take ever longer to tell and show ever less. Filaments, where points
     // leave soon, have something new at every depth, so those are the edge to head for.
-    let slow = 20.0 + 15.0 * work.level.to_f64()
+    let slow = 12.0 + 12.0 * work.level.to_f64()
     for at in 0..count {
         let end = ends[at]
         if !end.out { continue }
@@ -542,6 +546,7 @@ pub fn draw_tile(work: TileWork, mut reference: Reference, mut out: [u8]) -> Til
         if far < nearest {
             nearest = far
             news.edge = .Some(p)
+            news.slow = q
         }
     }
     for quad in 0..count / 4 {

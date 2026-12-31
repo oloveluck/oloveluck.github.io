@@ -73,6 +73,7 @@ priv struct Tile {
     effort: u64
     /// Where the set's edge is in it, up from its corner in quarters of its width.
     edge: Option<Cx>
+    slow: f64
     /// The last arrangement that wanted it.
     used: u64
 }
@@ -383,7 +384,7 @@ pub fn Mandelbrot.claim(mut m: Mandelbrot) -> Option<TileJob> {
         let spot = m.find(w.level, w.re, w.im)
         if spot is .Some(i) { if m.tiles[i].asked || !m.tiles[i].redo { continue } }
         if spot.is_none() {
-            let fresh = Tile { id: m.tiles.len().to_u32(), level: w.level, re: w.re.clone(), im: w.im.clone(), asked: false, shown: false, redo: false, born: 0.0, effort: 1, edge: .None, used: m.round }
+            let fresh = Tile { id: m.tiles.len().to_u32(), level: w.level, re: w.re.clone(), im: w.im.clone(), asked: false, shown: false, redo: false, born: 0.0, effort: 1, edge: .None, slow: 1.0, used: m.round }
             if m.tiles.len() < m.room {
                 m.tiles.push(move fresh)
                 spot = .Some(m.tiles.len() - 1)
@@ -435,6 +436,7 @@ pub fn Mandelbrot.done(mut m: Mandelbrot, id: u32, news: TileNews) {
         m.tiles[i].asked = false
         if !m.tiles[i].shown { m.tiles[i].born = m.time }
         m.tiles[i].shown = true
+        m.tiles[i].slow = news.slow
         m.tiles[i].edge = if news.edge is .Some(p) { .Some(Cx { re: p.re / 64.0, im: 4.0 - p.im / 64.0 }) } else { .None }
         let level = m.tiles[i].level
         if news.unsure > TILE_WIDE && news.late > TILE_WIDE && m.tiles[i].effort < MOST_EFFORT {
@@ -474,6 +476,20 @@ priv fn Mandelbrot.let_go(mut m: Mandelbrot) {
 }
 
 /// Follows a hand: scrolling zooms about the pointer, dragging carries the plane along.
+/// How much further in a zoom may go before what is drawn at `about` is too coarse to show.
+priv fn Mandelbrot.headway(m: Mandelbrot, about: Cx) -> f64 {
+    let (e, f) = m.half()
+    let finest = -1.0
+    for t in m.tiles {
+        if !t.shown || t.level.to_f64() <= finest { continue }
+        let wide = 4.0 * std.f64.exp2(e.to_f64() - t.level.to_f64()) / f
+        let p = about.sub(m.place(t.re, t.im))
+        if p.re >= 0.0 && p.im >= 0.0 && p.re <= wide && p.im <= wide { finest = t.level.to_f64() }
+    }
+    if finest < 0.0 { return 2.0 }
+    std.f64.max(0.0, finest + 7.0 - m.level().to_f64())
+}
+
 /// Away from the set's edge there is only one flat color, however deep. So a zoom that is about to
 /// leave the edge behind is moved toward it a little; one with some edge close by is left alone.
 priv fn Mandelbrot.lean(mut m: Mandelbrot, about: Cx, octaves: f64) {
@@ -487,13 +503,14 @@ priv fn Mandelbrot.lean(mut m: Mandelbrot, about: Cx, octaves: f64) {
         if !t.shown || t.level + 6 < level || t.level > level + 2 { continue }
         let unit = std.f64.exp2(e.to_f64() - t.level.to_f64()) / f
         let to = m.place(t.re, t.im).add(p.scale(unit)).sub(about)
-        if to.abs() < least {
-            least = to.abs()
+        if to.abs() * t.slow < least {
+            least = to.abs() * t.slow
             best = to
         }
     }
-    if least <= CLOSE_BY || least > 4.0 { return }
-    m.pan(best.scale((1.0 - CLOSE_BY / least) * (1.0 - std.f64.exp(-2.0 * octaves))))
+    let far = best.abs()
+    if far <= CLOSE_BY || far > 4.0 { return }
+    m.pan(best.scale((1.0 - CLOSE_BY / far) * (1.0 - std.f64.exp(-2.0 * octaves))))
 }
 
 priv fn Mandelbrot.steer(mut m: Mandelbrot, dt: f64, input: Input) {
@@ -505,8 +522,9 @@ priv fn Mandelbrot.steer(mut m: Mandelbrot, dt: f64, input: Input) {
         m.let_go()
         m.drift = Cx {}
         let about = m.pointed(input)
-        if input.wheel > 0.0 { m.lean(about, input.wheel) }
-        m.dolly(input.wheel, about)
+        let by = std.f64.min(input.wheel, m.headway(about))
+        if by > 0.0 { m.lean(about, by) }
+        m.dolly(by, about)
     }
     if input.held {
         if !m.pressed {

@@ -120,7 +120,7 @@ test "the quick logarithm is close to the real one" {
 priv fn serve(mut m: Mandelbrot, most: u64) {
     for _ in 0..most {
         let .Some(job) = m.claim() else { return }
-        m.done(job.id, TileNews { late: 0, unsure: 0, edge: .None })
+        m.done(job.id, TileNews { late: 0, unsure: 0, slow: 1.0, edge: .None })
     }
 }
 
@@ -162,14 +162,20 @@ test "a hand on the Mandelbrot set moves it exactly, and there is no bottom" {
     // Zooming keeps the point under the pointer where it is.
     let input = Input { x: 0.5, y: -0.25, present: true }
     let (re, im) = m.point(m.pointed(input))
-    for _ in 0..4000 { m.step(DT, Input { wheel: 0.5, ..input }) }
-    assert near(m.zoom, WHOLE_ZOOM + 2000.0, 1e-6)
+    for _ in 0..1000 {
+        m.step(DT, Input { wheel: 0.5, ..input })
+        serve(mut m, 6)
+    }
+    assert near(m.zoom, WHOLE_ZOOM + 500.0, 1e-6)
     let at = m.place(re, im)
     let want = m.pointed(input)
     // It was only named to so many digits; below them it is wherever the zoom began.
     assert m.free && at.abs() > 0.0 && want.abs() > 0.0
     let (deep_re, deep_im) = m.point(want)
     for _ in 0..20 { m.step(DT, Input { wheel: 0.5, ..input }) }
+    // But it waits for the drawing to keep up, so there is always something to see.
+    for _ in 0..100 { m.step(DT, Input { wheel: 0.5, ..input }) }
+    assert m.zoom < WHOLE_ZOOM + 520.0 && covered(m)
     let after = m.place(deep_re, deep_im)
     assert near(after.re, want.re, 1e-9) && near(after.im, want.im, 1e-9)
     // So does dragging, for the point that was grabbed.
@@ -200,7 +206,7 @@ test "scrolling in beside the set's edge does not lose it" {
             let e = m.tiles[i].level
             let (x, y) = (fixed_gap(re, m.tiles[i].re, e), fixed_gap(im, m.tiles[i].im, e))
             let inside = x >= 0.0 && x < 4.0 && y >= 0.0 && y < 4.0
-            m.done(job.id, TileNews { late: 0, unsure: 0, edge: if inside { .Some(Cx { re: x * 64.0, im: 256.0 - y * 64.0 }) } else { .None } })
+            m.done(job.id, TileNews { late: 0, unsure: 0, slow: 1.0, edge: if inside { .Some(Cx { re: x * 64.0, im: 256.0 - y * 64.0 }) } else { .None } })
         }
     }
     assert m.zoom > 140.0
