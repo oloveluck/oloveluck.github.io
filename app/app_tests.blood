@@ -85,3 +85,12 @@ test "scrolling zooms a piece, smoothly, and nothing else" {
     m.show("opinion", "text")
     assert !m.zoom(1.0, 1.0, 1.0)
 }
+
+test "a playing piece opens part way through, and a still one does not run ahead" {
+    let m = Model.new(900.0, 700.0, false)
+    m.show("home", "")
+    assert m.stages[0].time >= 6.9
+    let r = Model.new(900.0, 700.0, true)
+    r.show("home", "")
+    assert r.stages[0].time == 0.0
+}

@@ -6,6 +6,8 @@ priv const SETTLE_DT: f64 = 1.0 / 60.0
 /// How many frames a still advances per tick: lines are cheap, pixels are not.
 priv const LINES_PER_TICK: u64 = 24
 priv const PIXELS_PER_TICK: u64 = 2
+/// Short enough that no trail takes it for a stall.
+priv const RUN_AHEAD_DT: f64 = 0.05
 priv const LEAST_ZOOM: f64 = 0.5
 priv const MOST_ZOOM: f64 = 12.0
 
@@ -110,6 +112,12 @@ pub fn Stage.done(mut s: Stage, serial: u64) { s.piece = (move s.piece).done(ser
 pub fn Stage.unsettled(s: Stage) -> bool { s.piece.unsettled() }
 
 /// Runs part of the way to a picture worth stopping on.
+/// Runs ahead to where the piece is worth looking at.
+pub fn Stage.run_ahead(mut s: Stage) {
+    let start = s.piece.head_start()
+    while s.time < start { s.step(RUN_AHEAD_DT, loveluck.Input {}) }
+}
+
 pub fn Stage.settle(mut s: Stage) {
     let batch = if s.grid is .Some(_) { PIXELS_PER_TICK } else { LINES_PER_TICK }
     for _ in 0..std.num.min(batch, s.left) {

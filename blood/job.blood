@@ -49,7 +49,7 @@ pub fn Job.fill(job: Job, w: u64, h: u64, samples: u64, first: u64, rows: u64, m
                     JOB_JULIA => julia_colors(palette, Cx { re: nums[0], im: nums[1] }, splat4(x) + across, splat4(y), unit),
                     JOB_NEWTON => basins(splat4(x) + across, splat4(y), Cx { re: nums[0], im: nums[1] }, nums[3].to_u64(), nums[4]),
                     JOB_GASKET => gasket_colors(nums, splat4(x) + across, splat4(y), unit, 1.0 / (short * 0.032)),
-                    JOB_MOBIUS => mobius_colors(nums, x, y, unit),
+                    JOB_MOBIUS => mobius_colors(nums, splat4(x) + across, splat4(y), unit),
                     _ => mandelbrot_colors(palette, nums[0] + x, nums[1] + y, unit, nums[3].to_u64()),
                 }
                 sum = sum.add(color)
@@ -58,17 +58,4 @@ pub fn Job.fill(job: Job, w: u64, h: u64, samples: u64, first: u64, rows: u64, m
         }
     }
     true
-}
-
-@inline
-priv fn mobius_colors(nums: [f64; 9], x: f64, y: f64, unit: f64) -> Rgb4 {
-    let c = [
-        mobius_color(nums, x, y, unit), mobius_color(nums, x + unit, y, unit),
-        mobius_color(nums, x + 2.0 * unit, y, unit), mobius_color(nums, x + 3.0 * unit, y, unit),
-    ]
-    Rgb4 {
-        r: std.simd.f32x4.from_array([c[0].r.to_f32(), c[1].r.to_f32(), c[2].r.to_f32(), c[3].r.to_f32()]),
-        g: std.simd.f32x4.from_array([c[0].g.to_f32(), c[1].g.to_f32(), c[2].g.to_f32(), c[3].g.to_f32()]),
-        b: std.simd.f32x4.from_array([c[0].b.to_f32(), c[1].b.to_f32(), c[2].b.to_f32(), c[3].b.to_f32()]),
-    }
 }

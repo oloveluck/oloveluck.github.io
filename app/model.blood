@@ -121,7 +121,10 @@ pub fn Model.lay_out(mut m: Model) {
 }
 
 priv fn Model.open_stage(mut m: Model, slug: str, width: f64, height: f64, settle: u64) {
-    if Stage.open(slug, width, height, m.density, settle) is .Some(stage) { m.stages.push(move stage) }
+    if Stage.open(slug, width, height, m.density, settle) is .Some(stage) { 
+        if m.page is .Lab {} else if m.playing { stage.run_ahead() }
+        m.stages.push(move stage)
+    }
 }
 
 /// Shows the page called `name`: `home`, `lab`, `lab/<slug>`, or anything else for plain writing.

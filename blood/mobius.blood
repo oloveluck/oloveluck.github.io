@@ -26,26 +26,33 @@ pub fn Mobius.job(m: Mobius) -> Job {
     Job { kind: JOB_MOBIUS, nums: [a.re, a.im, b.re, b.im, c.re, c.im, d.re, d.im, a.mul(d).sub(b.mul(c)).abs()] }
 }
 
-/// The color of one point under the map in `nums`. `unit` is the size of a pixel.
+/// The distance of each to its nearest whole number.
+@inline(always)
+priv fn off_whole(x: simd<f32, 4>) -> simd<f32, 4> {
+    // Adding this leaves no bits for a fraction, so it rounds.
+    let shelf = splat4(12582912.0)
+    (x - ((x + shelf) - shelf)).abs()
+}
+
+/// The colors of four points under the map in `nums`. `unit` is the size of a pixel.
 @inline
-pub fn mobius_color(nums: [f64; 9], zr: f64, zi: f64, unit: f64) -> Rgb {
-    let nr = nums[0] * zr - nums[1] * zi + nums[2]
-    let ni = nums[0] * zi + nums[1] * zr + nums[3]
-    let mr = nums[4] * zr - nums[5] * zi + nums[6]
-    let mi = nums[4] * zi + nums[5] * zr + nums[7]
-    let m2 = std.f64.max(1e-12, mr * mr + mi * mi)
-    let wr = (nr * mr + ni * mi) / m2
-    let wi = (ni * mr - nr * mi) / m2
-    let w2 = std.f64.max(1e-18, wr * wr + wi * wi)
-    let size = std.f64.sqrt(w2)
-    let octave = quick_log2(w2) * 0.5
-    let band = 1.0 - std.f64.abs(2.0 * (octave - std.f64.floor(octave)) - 1.0)
-    let base = DARK.mix(hue(wr / size, wi / size), 0.24 + 0.36 * band)
+pub fn mobius_colors(nums: [f64; 9], zr: simd<f32, 4>, zi: simd<f32, 4>, unit: f64) -> Rgb4 {
+    let (zero, one) = (splat4(0.0), splat4(1.0))
+    let nr = splat4(nums[0]) * zr - splat4(nums[1]) * zi + splat4(nums[2])
+    let ni = splat4(nums[0]) * zi + splat4(nums[1]) * zr + splat4(nums[3])
+    let mr = splat4(nums[4]) * zr - splat4(nums[5]) * zi + splat4(nums[6])
+    let mi = splat4(nums[4]) * zi + splat4(nums[5]) * zr + splat4(nums[7])
+    let inverse = one / std.simd.f32x4.max(splat4(1e-10), mr * mr + mi * mi)
+    let wr = (nr * mr + ni * mi) * inverse
+    let wi = (ni * mr - nr * mi) * inverse
+    let w2 = std.simd.f32x4.max(splat4(1e-12), wr * wr + wi * wi)
+    let turn = one / w2.sqrt()
+    let band = splat4(2.0) * off_whole(quick_log2_4(w2) * splat4(0.5))
+    let base = Rgb4.splat(DARK).mix(hue4(wr * turn, wi * turn), splat4(0.24) + splat4(0.36) * band)
     // How far the image moves per pixel: dividing by it draws lines one pixel wide.
-    let per_pixel = nums[8] / m2 * unit
-    let off_r = std.f64.abs(wr - std.f64.floor(wr + 0.5))
-    let off_i = std.f64.abs(wi - std.f64.floor(wi + 0.5))
-    let near = std.f64.min(off_r, off_i) / per_pixel
-    let line = std.f64.clamp(1.3 - near, 0.0, 1.0) * std.f64.clamp(1.0 - per_pixel * 5.0, 0.0, 1.0)
-    base.mix(Rgb { r: 232.0, g: 226.0, b: 212.0 }, 0.42 * line)
+    let per_pixel = splat4(nums[8] * unit) * inverse
+    let near = std.simd.f32x4.min(off_whole(wr), off_whole(wi)) / per_pixel
+    let sharp = std.simd.f32x4.max(zero, std.simd.f32x4.min(one, splat4(1.3) - near))
+    let line = sharp * std.simd.f32x4.max(zero, std.simd.f32x4.min(one, one - per_pixel * splat4(5.0)))
+    base.mix(Rgb4.splat(Rgb { r: 232.0, g: 226.0, b: 212.0 }), splat4(0.42) * line)
 }

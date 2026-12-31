@@ -255,3 +255,14 @@ test "four at a time agrees with one at a time" {
     let ramp = p.at4(std.simd.f32x4.from_array([0.0, 0.5, 1.0, 7.0])).pack().to_array()
     assert ramp[0] == p.at(0.0) && ramp[1] == p.at(0.5) && ramp[2] == p.at(1.0) && ramp[3] == p.at(7.0)
 }
+
+test "a knot's strands never kink" {
+    for (p, q) in [(2.0, 3.0), (2.0, 5.0), (3.0, 4.0), (3.0, 5.0), (2.0, 7.0)] {
+        for i in 0..384u64 {
+            let at = { (k: u64) -> V3 => tube_point(p, q, std.f64.TAU * k.to_f64() / 384.0, 1.0) }
+            let (a, b, c) = (at(i), at(i + 1), at(i + 2))
+            let (u, v) = (b.sub(a), c.sub(b))
+            assert u.dot(v) > 0.9 * u.len() * v.len()
+        }
+    }
+}

@@ -26,9 +26,8 @@ pub fn tube_point(p: f64, q: f64, phi: f64, psi: f64) -> V3 {
     let ring_d = -TUBE * q * sq
     let tangent = V3 { x: ring_d * cp - ring * p * sp, y: ring_d * sp + ring * p * cp, z: TUBE * q * cq }
     let along = tangent.scale(1.0 / tangent.len())
-    let radial = V3 { x: cp, y: sp, z: 0.0 }
-    let across = radial.sub(along.scale(radial.dot(along)))
-    let normal = across.scale(1.0 / across.len())
+    // Straight out of the torus, so it is square to the knot everywhere and never flips.
+    let normal = V3 { x: cq * cp, y: cq * sp, z: sq }
     let binormal = V3 {
         x: along.y * normal.z - along.z * normal.y,
         y: along.z * normal.x - along.x * normal.z,

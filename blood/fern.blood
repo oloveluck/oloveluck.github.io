@@ -45,8 +45,8 @@ pub fn Fern.frame(mut f: Fern, t: f64, dt: f64, input: Input, mut out: [u8]) -> 
     f.wind += (blow - f.wind) * chase(5.0, dt)
     // Points left where the frond no longer is would smear, so the faster it swings the
     // sooner they go.
-    let swing = std.f64.min(1.0, std.f64.abs(f.wind - before) / std.f64.max(dt, 1e-3) * 14.0)
-    f.keep += (DECAY - 0.2 * swing - f.keep) * (if swing > 0.02 { 0.6 } else { 0.06 })
+    let swing = std.f64.min(1.0, std.f64.abs(f.wind - before) / std.f64.max(dt, 1e-3) * 25.0)
+    f.keep += (DECAY - 0.5 * swing - f.keep) * (if swing > 0.02 { 0.6 } else { 0.06 })
     // The frond map turns a little each time it repeats, so small angles swing the tip widest.
     let theta = -0.047 - f.wind + 0.014 * std.f64.sin(0.6 * t) + 0.006 * std.f64.sin(1.7 * t)
     let fa = 0.851 * std.f64.cos(theta)
