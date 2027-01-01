@@ -94,8 +94,8 @@ pub fn Piece.done(move p: Piece, id: u32, news: TileNews) -> Piece {
 }
 
 /// Whether tile `id` of the piece is on show already.
-/// Where a map's view is, if the piece is one.
-pub fn Piece.spot(p: Piece) -> Option<Spot> { match p { .Mandelbrot(x) => .Some(x.spot()), _ => .None } }
+/// Where a map's view is, if the piece is one and the visitor has it.
+pub fn Piece.spot(p: Piece) -> Option<Spot> { match p { .Mandelbrot(x) => x.spot(), _ => .None } }
 
 /// Takes a map to a view it was at before.
 pub fn Piece.go(move p: Piece, to: Spot) -> Piece {

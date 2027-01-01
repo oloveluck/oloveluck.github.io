@@ -208,8 +208,11 @@ pub fn Mandelbrot.point(m: Mandelbrot, by: Cx) -> (Vec<u32>, Vec<u32>) {
     (fixed_shift(m.re, by.re * f, e, n), fixed_shift(m.im, by.im * f, e, n))
 }
 
-/// Where the view is: its middle, each coordinate 4 more than it is, and the zoom.
-pub fn Mandelbrot.spot(m: Mandelbrot) -> Spot { Spot { re: [x for x in m.re], im: [x for x in m.im], zoom: m.zoom } }
+/// Where the view is, once it is the visitor's: its middle, each coordinate 4 more than it is, and
+/// the zoom. A dive that nobody steered is nowhere to come back to.
+pub fn Mandelbrot.spot(m: Mandelbrot) -> Option<Spot> {
+    if m.free { .Some(Spot { re: [x for x in m.re], im: [x for x in m.im], zoom: m.zoom }) } else { .None }
+}
 
 /// Goes to a view that `spot` gave and leaves it to the visitor. Returns whether it is one.
 pub fn Mandelbrot.go(mut m: Mandelbrot, to: Spot) -> bool {
