@@ -101,6 +101,9 @@ pub struct TileJob {
     pub steps: u64
 }
 
+/// A view of the map, exact however deep it is.
+pub struct Spot { pub re: Vec<u32>, pub im: Vec<u32>, pub zoom: f64 }
+
 pub struct Mandelbrot {
     /// Half the canvas, in shorter sides of it, and that side in device pixels.
     priv half_w: f64
@@ -203,6 +206,24 @@ pub fn Mandelbrot.point(m: Mandelbrot, by: Cx) -> (Vec<u32>, Vec<u32>) {
     let (e, f) = m.half()
     let n = e / 32 + 5
     (fixed_shift(m.re, by.re * f, e, n), fixed_shift(m.im, by.im * f, e, n))
+}
+
+/// Where the view is: its middle, each coordinate 4 more than it is, and the zoom.
+pub fn Mandelbrot.spot(m: Mandelbrot) -> Spot { Spot { re: [x for x in m.re], im: [x for x in m.im], zoom: m.zoom } }
+
+/// Goes to a view that `spot` gave and leaves it to the visitor. Returns whether it is one.
+pub fn Mandelbrot.go(mut m: Mandelbrot, to: Spot) -> bool {
+    if to.re.len() == 0 || to.im.len() == 0 || !(to.zoom >= WIDEST) || !(to.zoom <= DEEPEST) { return false }
+    if to.re[0] < 1u32 || to.re[0] > 5u32 || to.im[0] < 2u32 || to.im[0] > 5u32 { return false }
+    m.zoom = to.zoom
+    let whole = std.f64.max(0.0, std.f64.floor(to.zoom)).to_u64()
+    m.re = fixed_shift(to.re, 0.0, whole, whole / 32 + 5)
+    m.im = fixed_shift(to.im, 0.0, whole, whole / 32 + 5)
+    m.let_go()
+    m.calm = 9.0
+    m.stay()
+    m.arrange()
+    true
 }
 
 /// How many halves of the view `(re, im)` is from its middle.

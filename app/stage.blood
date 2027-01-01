@@ -117,6 +117,10 @@ pub fn Stage.claim(mut s: Stage, patient: bool) -> Option<loveluck.TileJob> {
 
 pub fn Stage.done(mut s: Stage, id: u32, news: loveluck.TileNews) { s.piece = (move s.piece).done(id, news) }
 
+pub fn Stage.spot(s: Stage) -> Option<loveluck.Spot> { s.piece.spot() }
+
+pub fn Stage.go(mut s: Stage, to: loveluck.Spot) { s.piece = (move s.piece).go(move to) }
+
 pub fn Stage.unsettled(s: Stage) -> bool { s.piece.unsettled() }
 
 /// Runs ahead to where the piece is worth looking at.

@@ -177,6 +177,41 @@ pub fn site_drawn(handle: u64, slot: u32, id: u32, unsure: f64, found: f64, x: f
     s.model.stages[i].done(id, loveluck.TileNews { unsure: unsure.to_u64(), heavy: heavy == 1.0, slow, edge })
 }
 
+/// Writes where slot `slot`'s map is: its zoom, how many limbs each coordinate has, and those of one
+/// and then the other. Returns the numbers written, or 0 if it is no map.
+@export("site_spot")
+pub fn site_spot(handle: u64, slot: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let i = slot.to_u64()
+    if i >= s.model.stages.len() { return 0u32 }
+    let .Some(spot) = s.model.stages[i].spot() else { return 0u32 }
+    let n = spot.re.len()
+    if n == 0 || spot.im.len() != n || out.len() < 2 + 2 * n { return 0u32 }
+    out[0] = spot.zoom
+    out[1] = n.to_f64()
+    for k in 0..n {
+        out[2 + k] = spot.re[k].to_f64()
+        out[2 + n + k] = spot.im[k].to_f64()
+    }
+    (2 + 2 * n).to_u32()
+}
+
+/// Takes slot `slot`'s map to what `site_spot` wrote. Returns whether there was a map to take.
+@export("site_go")
+pub fn site_go(handle: u64, slot: u32, spot: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let i = slot.to_u64()
+    if i >= s.model.stages.len() || spot.len() < 2 { return 0u32 }
+    let n = spot[1].to_u64()
+    if n == 0 || n > 2000 || spot.len() < 2 + 2 * n || s.model.stages[i].spot().is_none() { return 0u32 }
+    let re: Vec<u32> = [spot[2 + k].to_u32() for k in 0..n]
+    let im: Vec<u32> = [spot[2 + n + k].to_u32() for k in 0..n]
+    s.model.stages[i].go(loveluck.Spot { re: move re, im: move im, zoom: spot[0] })
+    1u32
+}
+
 /// Whether tile `id` is on show already.
 @export("site_shows")
 pub fn site_shows(handle: u64, slot: u32, id: u32) -> u32 {

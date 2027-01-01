@@ -16,6 +16,18 @@ const PATH_BYTES = 2048
 const JOB_WORDS = 10
 const TILE_WORDS = 4096 // room for the digits of a very deep tile
 const takesLong = (words) => words[11] > 4e8 // the steps a tile may take
+// A view as an address: the zoom, then each coordinate's limbs in sixteens.
+const spotOut = (words) => {
+  const n = words[1]
+  const digits = (from) => [...words.subarray(from, from + n)].map((limb) => limb.toString(16).padStart(8, '0')).join('')
+  return `#z${words[0].toFixed(3)},r${digits(2)},i${digits(2 + n)}`
+}
+const spotIn = (hash) => {
+  const found = hash.match(/^#z(-?[\d.]+),r((?:[0-9a-f]{8})+),i((?:[0-9a-f]{8})+)$/)
+  if (!found || found[2].length !== found[3].length) return null
+  const limbs = (digits) => digits.match(/.{8}/g).map((limb) => parseInt(limb, 16))
+  return [Number(found[1]), found[2].length / 8, ...limbs(found[2]), ...limbs(found[3])]
+}
 const MOVING_MS = 13 // aim for a moving picture to take this long
 const REST_MS = 120 // a picture that has not changed for this long gets finished properly
 const MOST_PIXELS = 4.2e6
@@ -442,6 +454,26 @@ function connect(blood, module, text) {
   // The host sleeps while nothing moves; any event it listens for starts it again.
   const wake = () => surface.dispatchEvent(new PointerEvent('pointerleave'))
 
+  // The map's view is kept in the address, so a view can be returned to, and sent to someone.
+  let back = null
+  let noted = 0
+  const place = (handle) => {
+    if (back) {
+      new Float64Array(blood.memory.buffer, order, back.length).set(back)
+      if (blood.site_go(handle, 0, order, back.length)) {
+        back = null
+        wake()
+      }
+      return
+    }
+    const now = performance.now()
+    if (now - noted < 400) return
+    noted = now
+    const n = blood.site_spot(handle, 0, order, TILE_WORDS) >>> 0
+    const hash = n ? spotOut(new Float64Array(blood.memory.buffer, order, n)) : ''
+    if (hash && hash !== location.hash) history.replaceState(null, '', hash)
+  }
+
   exports.open_surface = (...args) => {
     const handle = blood.open_surface(...args)
     const name = give(page)
@@ -455,6 +487,7 @@ function connect(blood, module, text) {
       listen(handle)
     }
     blood.site_show(handle, ...name, ...body, devicePixelRatio, characterWidth())
+    back = page === 'lab/mandelbrot' ? spotIn(location.hash) : null
     return handle
   }
 
@@ -474,6 +507,7 @@ function connect(blood, module, text) {
     const n = blood.site_leaving(handle, path, PATH_BYTES) >>> 0
     if (n) location.href = new TextDecoder().decode(new Uint8Array(blood.memory.buffer, path, n))
     surface.style.cursor = blood.site_pointing(handle) ? 'pointer' : 'default'
+    if (page === 'lab/mandelbrot') place(handle)
     return ok
   }
   return exports
