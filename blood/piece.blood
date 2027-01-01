@@ -100,7 +100,7 @@ pub fn Piece.spot(p: Piece) -> Option<Spot> { match p { .Mandelbrot(x) => .Some(
 /// Takes a map to a view it was at before.
 pub fn Piece.go(move p: Piece, to: Spot) -> Piece {
     match move p {
-        .Mandelbrot(x) => { let _ = x.go(move to); Piece.Mandelbrot(move x) }
+        .Mandelbrot(x) => { let _ = x.go(to); Piece.Mandelbrot(move x) }
         other => move other,
     }
 }

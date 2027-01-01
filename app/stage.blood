@@ -119,7 +119,7 @@ pub fn Stage.done(mut s: Stage, id: u32, news: loveluck.TileNews) { s.piece = (m
 
 pub fn Stage.spot(s: Stage) -> Option<loveluck.Spot> { s.piece.spot() }
 
-pub fn Stage.go(mut s: Stage, to: loveluck.Spot) { s.piece = (move s.piece).go(move to) }
+pub fn Stage.go(mut s: Stage, to: loveluck.Spot) { s.piece = (move s.piece).go(to) }
 
 pub fn Stage.unsettled(s: Stage) -> bool { s.piece.unsettled() }
 

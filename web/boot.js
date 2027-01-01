@@ -457,7 +457,7 @@ function connect(blood, module, text) {
   // The map's view is kept in the address, so a view can be returned to, and sent to someone.
   let back = null
   let noted = 0
-  const place = (handle) => {
+  const keepPlace = (handle) => {
     if (back) {
       new Float64Array(blood.memory.buffer, order, back.length).set(back)
       if (blood.site_go(handle, 0, order, back.length)) {
@@ -507,7 +507,7 @@ function connect(blood, module, text) {
     const n = blood.site_leaving(handle, path, PATH_BYTES) >>> 0
     if (n) location.href = new TextDecoder().decode(new Uint8Array(blood.memory.buffer, path, n))
     surface.style.cursor = blood.site_pointing(handle) ? 'pointer' : 'default'
-    if (page === 'lab/mandelbrot') place(handle)
+    if (page === 'lab/mandelbrot') keepPlace(handle)
     return ok
   }
   return exports

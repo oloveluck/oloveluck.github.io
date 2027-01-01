@@ -208,7 +208,8 @@ pub fn site_go(handle: u64, slot: u32, spot: [f64]) -> u32 {
     if n == 0 || n > 2000 || spot.len() < 2 + 2 * n || s.model.stages[i].spot().is_none() { return 0u32 }
     let re: Vec<u32> = [spot[2 + k].to_u32() for k in 0..n]
     let im: Vec<u32> = [spot[2 + n + k].to_u32() for k in 0..n]
-    s.model.stages[i].go(loveluck.Spot { re: move re, im: move im, zoom: spot[0] })
+    let to = loveluck.Spot { re: move re, im: move im, zoom: spot[0] }
+    s.model.stages[i].go(to)
     1u32
 }
 
